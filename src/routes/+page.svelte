@@ -1,15 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import AreaBadge from '#lib/components/AreaBadge.svelte';
 	import Checkbox from '#lib/components/Checkbox.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import ProgressBar from '#lib/components/ProgressBar.svelte';
+	import ProjectCard from '#lib/components/ProjectCard.svelte';
 	import StatusSelect from '#lib/components/StatusSelect.svelte';
 	import TagChip from '#lib/components/TagChip.svelte';
 	import { formatTimes, formatWhen, hasEnded, placementOf } from '#lib/domain/schedule.ts';
-	import type { Task } from '#lib/domain/types.ts';
+	import type { Area, ID, Task } from '#lib/domain/types.ts';
 	import { newEventWhen, store } from '#lib/stores/app.svelte.ts';
-	import { ui } from '#lib/stores/ui.svelte.ts';
+	import { NO_AREA, ui } from '#lib/stores/ui.svelte.ts';
 	import { formatLong, todayKey } from '#lib/utils/dates.ts';
 
 	const todayLabel = new Intl.DateTimeFormat('es', {
@@ -36,10 +38,39 @@
 		ui.openNew(task.id, { draft: true });
 	}
 
-	async function newProject() {
-		const project = await store.createProject();
+	async function newProject(areaId: ID | null) {
+		const project = await store.createProject('', areaId);
 		ui.focusId = project.id;
 		await goto(resolve('/proyecto/[id]', { id: project.id }));
+	}
+
+	async function newArea() {
+		const area = await store.createArea();
+		ui.focusId = area.id;
+		await goto(resolve('/area/[id]', { id: area.id }));
+	}
+
+	/** Un bloque por área, y al final «Sin área» si hay proyectos sueltos (o aún no hay áreas). */
+	let groups = $derived<{ key: string; area: Area | null }[]>([
+		...store.sortedAreas.map((area) => ({ key: area.id, area })),
+		...(store.projectsOf(null).length > 0 || store.areas.length === 0 ? [{ key: NO_AREA, area: null }] : [])
+	]);
+
+	/** Filtro de «Mis pendientes»: todas, un área, o `NO_AREA` (proyectos sin área y lo personal). */
+	let areaFilter = $state<string>('all');
+	let filter = $derived(areaFilter === NO_AREA || store.area(areaFilter) ? areaFilter : 'all');
+	let myWork = $derived(
+		filter === 'all'
+			? store.myOpenWork
+			: store.myOpenWork.filter((t) => (store.areaOfProject(t.projectId)?.id ?? NO_AREA) === filter)
+	);
+
+	/** «Área › Proyecto» o «Personal». */
+	function whereOf(task: Task) {
+		const project = store.project(task.projectId);
+		if (!project) return ['Personal'];
+		const area = store.area(project.areaId);
+		return [area && (area.name || 'Sin título'), project.name || 'Sin título'].filter(Boolean);
 	}
 </script>
 
@@ -54,27 +85,47 @@
 	</header>
 
 	<section>
-		<h2>Proyectos</h2>
-		<div class="grid">
-			{#each store.sortedProjects as project (project.id)}
-				{@const progress = store.progressOfProject(project.id)}
-				{@const counts = store.countTasks(project.id)}
-				<a class="card" href={resolve('/proyecto/[id]', { id: project.id })}>
-					<span class="card-title">
-						<Icon name="page" size={16} />
-						{project.name || 'Sin título'}
-					</span>
-					<ProgressBar {progress} size="lg" />
-					<span class="card-meta">
-						{progress.done} de {progress.total} completadas · {counts.tasks}
-						{counts.tasks === 1 ? 'tarea' : 'tareas'}, {counts.subtasks}
-						{counts.subtasks === 1 ? 'subtarea' : 'subtareas'}
-					</span>
-				</a>
-			{/each}
-			<button type="button" class="card new" onclick={newProject}>
-				<Icon name="plus" size={16} /> Nuevo proyecto
+		<h2>
+			Áreas y proyectos
+			<button type="button" class="ghost-btn head-action" onclick={newArea}>
+				<Icon name="plus" size={14} /> Nueva área
 			</button>
+		</h2>
+		<div class="areas">
+			{#each groups as group (group.key)}
+				{@const areaId = group.area?.id ?? null}
+				{@const progress = store.progressOfArea(areaId)}
+				{@const stats = store.areaStats(areaId)}
+				<div class="area-block">
+					<header class="area-head">
+						{#if group.area}
+							<a class="area-name" href={resolve('/area/[id]', { id: group.area.id })}>
+								<AreaBadge area={group.area} size={20} />
+								<span>{group.area.name || 'Sin título'}</span>
+							</a>
+							<span class="area-progress"><ProgressBar {progress} /></span>
+							<span class="area-meta">
+								{progress.done} de {progress.total} · {stats.projects}
+								{stats.projects === 1 ? 'proyecto' : 'proyectos'}
+							</span>
+						{:else}
+							<span class="area-name none"><Icon name="folder" size={16} /> Sin área</span>
+							<span class="area-meta">
+								{stats.projects}
+								{stats.projects === 1 ? 'proyecto' : 'proyectos'}
+							</span>
+						{/if}
+					</header>
+					<div class="grid">
+						{#each store.projectsOf(areaId) as project (project.id)}
+							<ProjectCard {project} />
+						{/each}
+						<button type="button" class="card new" onclick={() => newProject(areaId)}>
+							<Icon name="plus" size={16} /> Nuevo proyecto
+						</button>
+					</div>
+				</div>
+			{/each}
 		</div>
 	</section>
 
@@ -90,7 +141,6 @@
 		{:else}
 			<ul class="work">
 				{#each store.upcomingEvents as task (task.id)}
-					{@const project = store.project(task.projectId)}
 					{@const p = placementOf(task)}
 					<li class:past={!!p && hasEnded(p, today, nowMinutes)}>
 						<span class="event-icon"><Icon name="event" size={16} /></span>
@@ -98,7 +148,7 @@
 							<button type="button" class="work-title" onclick={() => (ui.openTaskId = task.id)}>
 								{task.title || 'Sin título'}
 							</button>
-							<span class="crumb">{project ? project.name || 'Sin título' : 'Personal'}</span>
+							<span class="crumb">{whereOf(task).join(' › ')}</span>
 						</div>
 						<span class="tags">
 							{#each store.tagsOf(task) as tag (tag.id)}<TagChip {tag} />{/each}
@@ -111,14 +161,26 @@
 	</section>
 
 	<section>
-		<h2>Mis pendientes <span class="count">{store.myOpenWork.length}</span></h2>
-		{#if store.myOpenWork.length === 0}
-			<p class="empty">No tienes pendientes asignados.</p>
+		<h2>
+			Mis pendientes <span class="count">{myWork.length}</span>
+			{#if store.sortedAreas.length > 0}
+				<select class="filter head-action" aria-label="Filtrar pendientes por área" bind:value={areaFilter}>
+					<option value="all">Todas las áreas</option>
+					{#each store.sortedAreas as area (area.id)}
+						<option value={area.id}>{area.name || 'Sin título'}</option>
+					{/each}
+					<option value={NO_AREA}>Sin área y personales</option>
+				</select>
+			{/if}
+		</h2>
+		{#if myWork.length === 0}
+			<p class="empty">
+				{filter === 'all' ? 'No tienes pendientes asignados.' : 'No tienes pendientes en esta área.'}
+			</p>
 		{:else}
 			<ul class="work">
-				{#each store.myOpenWork as task (task.id)}
+				{#each myWork as task (task.id)}
 					{@const parent = store.task(task.parentId)}
-					{@const project = store.project(task.projectId)}
 					<li>
 						<Checkbox checked={false} label="Marcar como completada" onToggle={() => store.toggleDone(task.id)} />
 						<div class="work-main">
@@ -126,9 +188,7 @@
 								{task.title || 'Sin título'}
 							</button>
 							<span class="crumb">
-								{[project ? project.name || 'Sin título' : 'Personal', parent && (parent.title || 'Sin título')]
-									.filter(Boolean)
-									.join(' › ')}
+								{[...whereOf(task), parent && (parent.title || 'Sin título')].filter(Boolean).join(' › ')}
 							</span>
 						</div>
 						<span class="tags">
@@ -220,53 +280,90 @@
 		opacity: 0.55;
 	}
 
+	.filter {
+		max-width: 200px;
+		padding: 3px 6px;
+		border: 0;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 13px;
+		font-weight: 400;
+		cursor: pointer;
+	}
+
+	.filter:hover {
+		background: var(--bg-hover);
+		color: var(--text);
+	}
+
+	.areas {
+		display: grid;
+		gap: 28px;
+	}
+
+	.area-head {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 6px 16px;
+		margin-bottom: 10px;
+	}
+
+	.area-name {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		margin-left: -6px;
+		padding: 2px 6px;
+		border-radius: 5px;
+		font-size: 15px;
+		font-weight: 600;
+		text-decoration: none;
+	}
+
+	a.area-name:hover {
+		background: var(--bg-hover);
+	}
+
+	.area-name.none {
+		color: var(--text-muted);
+		font-size: 14px;
+		font-weight: 500;
+	}
+
+	.area-progress {
+		width: 180px;
+	}
+
+	.area-meta {
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-faint);
+	}
+
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 		gap: 12px;
 	}
 
-	.card {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		min-height: 120px;
-		padding: 16px;
-		border: 1px solid var(--border);
-		border-radius: 10px;
-		background: var(--bg);
-		color: inherit;
-		text-decoration: none;
-		transition:
-			background 0.12s,
-			border-color 0.12s;
-	}
-
-	.card:hover {
-		border-color: var(--border-strong);
-		background: var(--bg-subtle);
-	}
-
-	.card-title {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-weight: 600;
-	}
-
-	.card-meta {
-		margin-top: auto;
-		font-size: 12px;
-		color: var(--text-muted);
-	}
-
 	.card.new {
+		display: flex;
 		align-items: center;
 		justify-content: center;
-		flex-direction: row;
 		gap: 6px;
-		border-style: dashed;
+		min-height: 120px;
+		border: 1px dashed var(--border-strong);
+		border-radius: 10px;
+		background: transparent;
 		color: var(--text-muted);
+	}
+
+	.card.new:hover {
+		background: var(--bg-subtle);
+		color: var(--text);
 	}
 
 	.empty {

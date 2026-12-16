@@ -30,6 +30,7 @@
 	let status = $derived(store.statusOf(task));
 	let progress = $derived(store.progressOfTask(task));
 	let subtaskCount = $derived(store.subtasks(task.id).length);
+	let imageCount = $derived(store.imageCount(task.id));
 
 	function remove() {
 		const message = isEvent
@@ -87,6 +88,17 @@
 
 		{#if isParent}
 			<span class="count" title="Subtareas completadas">{progress.done}/{progress.total}</span>
+		{/if}
+		{#if imageCount}
+			<button
+				type="button"
+				class="count images"
+				title="{imageCount} {imageCount === 1 ? 'imagen' : 'imágenes'} · abrir"
+				aria-label="{imageCount} {imageCount === 1 ? 'imagen' : 'imágenes'}, abrir detalle"
+				onclick={() => (ui.openTaskId = task.id)}
+			>
+				<Icon name="image" size={13} />{imageCount}
+			</button>
 		{/if}
 
 		<div class="hover-actions">
@@ -185,6 +197,21 @@
 		font-size: 12px;
 		font-variant-numeric: tabular-nums;
 		color: var(--text-faint);
+	}
+
+	.count.images {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 1px 4px;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+	}
+
+	.count.images:hover {
+		background: var(--bg-hover);
+		color: var(--text);
 	}
 
 	/* Superpuestas al final del título: no le quitan espacio cuando están ocultas. */

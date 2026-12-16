@@ -16,8 +16,25 @@ export interface User {
 	createdAt: string;
 }
 
+/**
+ * Área de trabajo (como un *Space* de ClickUp): agrupa proyectos.
+ * Su avance es la suma de las unidades de trabajo de sus proyectos (ver `progress.ts`).
+ * En SQL: `Areas(Id, Name, Description, Color, SortOrder, CreatedAt, UpdatedAt)`.
+ */
+export interface Area {
+	id: ID;
+	name: string;
+	description: string;
+	color: TagColor;
+	sortOrder: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
 export interface Project {
 	id: ID;
+	/** `null` = sin área. Borrar un área deja sus proyectos sin área (no los borra). */
+	areaId: ID | null;
 	name: string;
 	description: string;
 	ownerId: ID;
@@ -102,4 +119,29 @@ export interface Task {
 	createdAt: string;
 	updatedAt: string;
 	completedAt: string | null;
+}
+
+/**
+ * Imagen adjunta a una tarea, subtarea o evento.
+ *
+ * El contenido va en base64 SIN el prefijo `data:` (ver `domain/images.ts`), listo para JSON.
+ * Vive en su propia tabla y no dentro de `Task`: las tareas se cargan todas al iniciar y se
+ * guardan en cada cambio, y no deben arrastrar megas de imagen. Al iniciar solo se cuentan.
+ * En SQL: `TaskImages(Id, TaskId -> Tasks ON DELETE CASCADE, FileName, ContentType, SizeBytes,
+ * Width, Height, DataBase64 NVARCHAR(MAX), CreatedById, CreatedAt)`.
+ */
+export interface TaskImage {
+	id: ID;
+	taskId: ID;
+	name: string;
+	/** `image/png`, `image/jpeg`, `image/webp` o `image/gif`. */
+	mimeType: string;
+	/** Bytes de la imagen (decodificada, no del texto base64). */
+	size: number;
+	width: number;
+	height: number;
+	/** Contenido en base64, sin `data:…;base64,`. */
+	data: string;
+	createdById: ID;
+	createdAt: string;
 }

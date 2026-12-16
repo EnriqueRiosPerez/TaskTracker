@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity';
 import type { ID } from '#lib/domain/types.ts';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
@@ -6,6 +7,10 @@ export type CalendarMode = 'month' | 'week';
 /** Claves de preferencias del navegador (también las lee el script de `app.html` antes de pintar). */
 const THEME_KEY = 'tasktracker-theme';
 const CALENDAR_KEY = 'tasktracker-calendar';
+const COLLAPSED_KEY = 'tasktracker-collapsed-areas';
+
+/** Grupo «Sin área» del menú lateral (para recordar si está plegado). */
+export const NO_AREA = 'sin-area';
 
 function readPref<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
 	try {
@@ -13,6 +18,15 @@ function readPref<T extends string>(key: string, allowed: readonly T[], fallback
 		return allowed.includes(value as T) ? (value as T) : fallback;
 	} catch {
 		return fallback;
+	}
+}
+
+function readList(key: string): string[] {
+	try {
+		const value = JSON.parse(localStorage.getItem(key) ?? '[]');
+		return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
+	} catch {
+		return [];
 	}
 }
 
@@ -31,7 +45,7 @@ function applyTheme(theme: ThemeChoice) {
 	else document.documentElement.dataset.theme = theme;
 }
 
-/** Estado de interfaz. Solo el tema y la vista del calendario se recuerdan (en este navegador). */
+/** Estado de interfaz. El tema, la vista del calendario y las áreas plegadas se recuerdan (en este navegador). */
 class UiState {
 	/** Tarea abierta en el panel lateral de detalle. */
 	openTaskId = $state<ID | null>(null);
@@ -44,6 +58,8 @@ class UiState {
 
 	theme = $state<ThemeChoice>(readPref(THEME_KEY, ['system', 'light', 'dark'], 'system'));
 	calendarMode = $state<CalendarMode>(readPref(CALENDAR_KEY, ['month', 'week'], 'month'));
+	/** Áreas plegadas en el menú lateral (ids, o `NO_AREA`). */
+	collapsedAreas = new SvelteSet<string>(typeof localStorage === 'undefined' ? [] : readList(COLLAPSED_KEY));
 
 	setTheme(theme: ThemeChoice) {
 		this.theme = theme;
@@ -54,6 +70,12 @@ class UiState {
 	setCalendarMode(mode: CalendarMode) {
 		this.calendarMode = mode;
 		writePref(CALENDAR_KEY, mode);
+	}
+
+	toggleArea(key: string) {
+		if (this.collapsedAreas.has(key)) this.collapsedAreas.delete(key);
+		else this.collapsedAreas.add(key);
+		writePref(COLLAPSED_KEY, JSON.stringify([...this.collapsedAreas]));
 	}
 
 	/** Abre un elemento recién creado con el foco en su título. */

@@ -2,11 +2,20 @@
 	import { STATUS_LABEL, TASK_STATUSES, type ID, type Task, type TaskStatus } from '#lib/domain/types.ts';
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
+	import CreateInSelect from './CreateInSelect.svelte';
 	import Icon from './Icon.svelte';
 	import KanbanCard from './KanbanCard.svelte';
 	import StatusBadge from './StatusBadge.svelte';
 
-	let { projectId }: { projectId: ID } = $props();
+	/** Un proyecto, o un área (las tarjetas de todos sus proyectos). */
+	let { projectId, areaId }: { projectId?: ID; areaId?: ID } = $props();
+
+	let areaProjects = $derived(areaId ? store.projectsOf(areaId) : []);
+	let chosen = $state<ID | null>(null);
+	/** Dónde se crean las tarjetas nuevas: el proyecto, o el elegido en «Crear en» (vista de área). */
+	let createIn = $derived(
+		projectId ?? (areaProjects.find((p) => p.id === chosen) ?? areaProjects[0])?.id ?? null
+	);
 
 	/**
 	 * tasks: una tarjeta por tarea (las subtareas van dentro como checklist).
@@ -14,11 +23,11 @@
 	 */
 	let mode = $state<'tasks' | 'units'>('tasks');
 	// Los eventos no tienen estado: no van en el tablero.
-	let cards = $derived(
-		mode === 'tasks'
-			? store.rootTasks(projectId).filter((t) => t.kind === 'task')
-			: store.workUnits(projectId)
-	);
+	let cards = $derived.by(() => {
+		if (mode === 'units') return areaId ? store.areaWorkUnits(areaId) : store.workUnits(projectId ?? '');
+		const roots = areaId ? store.areaRootTasks(areaId) : store.rootTasks(projectId ?? '');
+		return roots.filter((t) => t.kind === 'task');
+	});
 	let columns = $derived(
 		TASK_STATUSES.map((status) => ({
 			status,
@@ -61,7 +70,8 @@
 	}
 
 	async function addCard(status: TaskStatus) {
-		const task = await store.createTask(projectId, null, '', { status });
+		if (!createIn) return;
+		const task = await store.createTask(createIn, null, '', { status });
 		ui.focusId = task.id;
 		ui.openTaskId = task.id;
 	}
@@ -79,6 +89,11 @@
 			Cada tarjeta es una unidad de trabajo: subtareas y tareas sin subtareas.
 		{/if}
 	</p>
+	{#if areaId}
+		<div class="toolbar-end">
+			<CreateInSelect projects={areaProjects} value={createIn} onChange={(id) => (chosen = id)} />
+		</div>
+	{/if}
 </div>
 
 <div class="board">
@@ -106,6 +121,7 @@
 					<KanbanCard
 						{task}
 						showParent={mode === 'units'}
+						showProject={!!areaId}
 						dragging={dragging?.id === task.id}
 						onDragStart={() => (dragging = task)}
 						onDragEnd={() => {
@@ -116,9 +132,11 @@
 				{/each}
 			</div>
 
-			<button type="button" class="add" onclick={() => addCard(column.status)}>
-				<Icon name="plus" size={14} /> Nueva tarea
-			</button>
+			{#if createIn}
+				<button type="button" class="add" onclick={() => addCard(column.status)}>
+					<Icon name="plus" size={14} /> Nueva tarea
+				</button>
+			{/if}
 		</section>
 	{/each}
 </div>
@@ -136,6 +154,10 @@
 		margin: 0;
 		font-size: 12px;
 		color: var(--text-faint);
+	}
+
+	.toolbar-end {
+		margin-left: auto;
 	}
 
 	.board {

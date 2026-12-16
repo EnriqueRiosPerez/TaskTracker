@@ -1,12 +1,16 @@
 import { browser } from '$app/env';
+import { SvelteMap } from 'svelte/reactivity';
 import { IndexedDbRepository } from '#lib/data/indexeddb.ts';
 import type { DataRepository } from '#lib/data/repository.ts';
 import { CURRENT_USER_KEY, seedWorkspace } from '#lib/data/seed.ts';
 import { addDays, todayKey } from '#lib/utils/dates.ts';
+import { prepareImage } from '#lib/utils/imageFile.ts';
 import {
+	areaProgress,
 	buildChildrenIndex,
 	effectiveStatus,
 	hasChildren,
+	isComplete,
 	isWork,
 	leafUnits,
 	projectProgress,
@@ -22,11 +26,13 @@ import {
 } from '#lib/domain/schedule.ts';
 import {
 	TAG_COLORS,
+	type Area,
 	type ID,
 	type ItemKind,
 	type Project,
 	type Tag,
 	type Task,
+	type TaskImage,
 	type TaskStatus,
 	type User
 } from '#lib/domain/types.ts';
@@ -34,6 +40,8 @@ import {
 const now = () => new Date().toISOString();
 const newId = () => crypto.randomUUID();
 const EMPTY_PROGRESS: Progress = { done: 0, total: 0, percent: 0 };
+/** Colores para áreas nuevas, de más a menos vistosos (el café y el gris quedan al final). */
+const AREA_COLORS = ['blue', 'green', 'purple', 'orange', 'pink', 'red', 'yellow', 'brown', 'gray'] as const;
 
 export type TaskPatch = Partial<
 	Pick<
@@ -79,16 +87,37 @@ class AppStore {
 	error = $state<string | null>(null);
 
 	users = $state<User[]>([]);
+	areas = $state<Area[]>([]);
 	projects = $state<Project[]>([]);
 	tasks = $state<Task[]>([]);
 	tags = $state<Tag[]>([]);
 	currentUserId = $state<ID | null>(null);
+	/** taskId → cuántas imágenes tiene. El contenido (base64) se pide al abrir la tarea. */
+	imageCounts = new SvelteMap<ID, number>();
 
 	currentUser = $derived(this.users.find((u) => u.id === this.currentUserId) ?? null);
 
 	sortedProjects = $derived(
 		[...this.projects].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 	);
+
+	sortedAreas = $derived(
+		[...this.areas].sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt))
+	);
+
+	/** areaId → sus proyectos en orden. La clave `null` agrupa los proyectos sin área. */
+	#projectsByArea = $derived.by(() => {
+		const known = new Set(this.areas.map((a) => a.id));
+		const index = new Map<ID | null, Project[]>();
+		for (const project of this.sortedProjects) {
+			// Un área que ya no existe cuenta como «sin área».
+			const key = project.areaId && known.has(project.areaId) ? project.areaId : null;
+			const list = index.get(key);
+			if (list) list.push(project);
+			else index.set(key, [project]);
+		}
+		return index;
+	});
 
 	/** parentId → hijos ordenados. La clave `null` contiene las tareas raíz de todos los proyectos. */
 	#children = $derived.by(() => {
@@ -108,6 +137,15 @@ class AppStore {
 			else byProject.set(task.projectId, [task]);
 		}
 		return new Map(this.projects.map((p) => [p.id, projectProgress(byProject.get(p.id) ?? [])]));
+	});
+
+	/** Avance de cada área (y de «sin área», clave `null`): suma de unidades de sus proyectos. */
+	#progressByArea = $derived.by(() => {
+		const result = new Map<ID | null, Progress>();
+		for (const [areaId, projects] of this.#projectsByArea) {
+			result.set(areaId, areaProgress(projects.map((p) => this.progressOfProject(p.id))));
+		}
+		return result;
 	});
 
 	/** Lo que me toca hacer: unidades de trabajo (hojas) asignadas a mí y no completadas. Sin eventos. */
@@ -165,7 +203,9 @@ class AppStore {
 				await this.#repo.setSetting(CURRENT_USER_KEY, currentUserId);
 			}
 			this.users = data.users;
-			this.projects = data.projects;
+			this.areas = data.areas ?? [];
+			// Proyectos guardados antes de existir las áreas: quedan sin área.
+			this.projects = data.projects.map((p) => ({ ...p, areaId: p.areaId ?? null }));
 			// Registros guardados antes de existir la fecha de inicio, las horas y los eventos.
 			this.tasks = data.tasks.map((t) => ({
 				...t,
@@ -175,6 +215,7 @@ class AppStore {
 				endTime: t.endTime ?? null
 			}));
 			this.tags = data.tags;
+			for (const [taskId, count] of Object.entries(data.imageCounts ?? {})) this.imageCounts.set(taskId, count);
 			this.currentUserId = currentUserId;
 			this.status = 'ready';
 		} catch (error) {
@@ -197,6 +238,31 @@ class AppStore {
 
 	project(id: ID | null | undefined) {
 		return this.projects.find((p) => p.id === id);
+	}
+
+	area(id: ID | null | undefined) {
+		return id ? this.areas.find((a) => a.id === id) : undefined;
+	}
+
+	/** Área de un proyecto (o de la tarea que pertenece a ese proyecto). */
+	areaOfProject(projectId: ID | null | undefined) {
+		return this.area(this.project(projectId)?.areaId);
+	}
+
+	/** Proyectos de un área en orden; `null` = los que no tienen área. */
+	projectsOf(areaId: ID | null): Project[] {
+		return this.#projectsByArea.get(areaId) ?? [];
+	}
+
+	progressOfArea(areaId: ID | null): Progress {
+		return this.#progressByArea.get(areaId) ?? EMPTY_PROGRESS;
+	}
+
+	/** Cuántos proyectos tiene el área y cuántos están completos (con trabajo y todo cerrado). */
+	areaStats(areaId: ID | null) {
+		const projects = this.projectsOf(areaId);
+		const completed = projects.filter((p) => isComplete(this.progressOfProject(p.id))).length;
+		return { projects: projects.length, completed };
 	}
 
 	task(id: ID | null | undefined) {
@@ -246,6 +312,21 @@ class AppStore {
 		return projectId === null ? this.tasks : this.projectTasks(projectId);
 	}
 
+	/** Tareas y eventos de todos los proyectos de un área, proyecto por proyecto. Sin personales. */
+	areaTasks(areaId: ID): Task[] {
+		return this.projectsOf(areaId).flatMap((p) => this.projectTasks(p.id));
+	}
+
+	/** Tareas raíz de todos los proyectos de un área, proyecto por proyecto. */
+	areaRootTasks(areaId: ID): Task[] {
+		return this.projectsOf(areaId).flatMap((p) => this.rootTasks(p.id));
+	}
+
+	/** Unidades de trabajo de todos los proyectos de un área (lo que suma a su %). */
+	areaWorkUnits(areaId: ID): Task[] {
+		return this.projectsOf(areaId).flatMap((p) => this.workUnits(p.id));
+	}
+
 	/** Unidades de trabajo (lo que suma al %): subtareas y tareas sin subtareas. Sin eventos. */
 	workUnits(projectId: ID): Task[] {
 		return this.rootTasks(projectId)
@@ -271,12 +352,49 @@ class AppStore {
 		return !task.parentId && !this.hasSubtasks(task);
 	}
 
+	// ───────────────────────────── áreas ──────────────────────────────
+
+	async createArea(name = ''): Promise<Area> {
+		const ts = now();
+		const used = new Set(this.areas.map((a) => a.color));
+		const color = AREA_COLORS.find((c) => !used.has(c)) ?? AREA_COLORS[this.areas.length % AREA_COLORS.length];
+		const area: Area = {
+			id: newId(),
+			name,
+			description: '',
+			color,
+			sortOrder: (this.sortedAreas.at(-1)?.sortOrder ?? 0) + 1,
+			createdAt: ts,
+			updatedAt: ts
+		};
+		this.areas.push(area);
+		await this.#persist(() => this.#repo.saveArea(area));
+		return area;
+	}
+
+	async updateArea(id: ID, patch: Partial<Pick<Area, 'name' | 'description' | 'color'>>) {
+		const area = this.area(id);
+		if (!area) return;
+		Object.assign(area, patch, { updatedAt: now() });
+		await this.#persist(() => this.#repo.saveArea($state.snapshot(area)));
+	}
+
+	/** Borra el área; sus proyectos (y sus tareas) se conservan y quedan sin área. */
+	async deleteArea(id: ID) {
+		for (const project of this.projects) {
+			if (project.areaId === id) project.areaId = null;
+		}
+		this.areas = this.areas.filter((a) => a.id !== id);
+		await this.#persist(() => this.#repo.deleteArea(id));
+	}
+
 	// ─────────────────────────── proyectos ───────────────────────────
 
-	async createProject(name = ''): Promise<Project> {
+	async createProject(name = '', areaId: ID | null = null): Promise<Project> {
 		const ts = now();
 		const project: Project = {
 			id: newId(),
+			areaId: this.area(areaId) ? areaId : null,
 			name,
 			description: '',
 			ownerId: this.currentUserId!,
@@ -288,7 +406,8 @@ class AppStore {
 		return project;
 	}
 
-	async updateProject(id: ID, patch: Partial<Pick<Project, 'name' | 'description'>>) {
+	/** `areaId` mueve el proyecto (con todo su trabajo) a otra área, o a «sin área» con `null`. */
+	async updateProject(id: ID, patch: Partial<Pick<Project, 'name' | 'description' | 'areaId'>>) {
 		const project = this.project(id);
 		if (!project) return;
 		Object.assign(project, patch, { updatedAt: now() });
@@ -296,6 +415,7 @@ class AppStore {
 	}
 
 	async deleteProject(id: ID) {
+		for (const task of this.tasks) if (task.projectId === id) this.imageCounts.delete(task.id);
 		this.tasks = this.tasks.filter((t) => t.projectId !== id);
 		this.projects = this.projects.filter((p) => p.id !== id);
 		await this.#persist(() => this.#repo.deleteProject(id));
@@ -439,6 +559,7 @@ class AppStore {
 		const task = this.task(id);
 		if (!task) return;
 		const doomed = new Set([id, ...this.#descendantIds(id)]);
+		for (const taskId of doomed) this.imageCounts.delete(taskId);
 		this.tasks = this.tasks.filter((t) => !doomed.has(t.id));
 		// Al borrar una subtarea, el estado del padre puede cambiar (p. ej. quedaban solo completadas).
 		const changed = this.#syncAncestors(task.parentId);
@@ -476,6 +597,65 @@ class AppStore {
 			id = task.parentId;
 		}
 		return changed;
+	}
+
+	// ──────────────────────────── imágenes ───────────────────────────
+
+	imageCount(taskId: ID): number {
+		return this.imageCounts.get(taskId) ?? 0;
+	}
+
+	/** Imágenes de una tarea con su contenido en base64, en el orden en que se agregaron. */
+	async listImages(taskId: ID): Promise<TaskImage[]> {
+		try {
+			const images = await this.#repo.listImages(taskId);
+			return images.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+		} catch (error) {
+			console.error(error);
+			this.error = `No se pudieron cargar las imágenes: ${errorMessage(error)}`;
+			return [];
+		}
+	}
+
+	/**
+	 * Procesa (reduce/convierte si hace falta), pasa a base64 y guarda las imágenes una por una.
+	 * Devuelve las que se guardaron y un mensaje por cada una que no se pudo.
+	 */
+	async addImages(
+		taskId: ID,
+		files: readonly File[],
+		onSaved?: (image: TaskImage) => void
+	): Promise<{ added: TaskImage[]; errors: string[] }> {
+		const added: TaskImage[] = [];
+		const errors: string[] = [];
+		for (const file of files) {
+			if (!this.task(taskId)) break; // se borró la tarea mientras tanto
+			try {
+				const prepared = await prepareImage(file);
+				const image: TaskImage = {
+					...prepared,
+					id: newId(),
+					taskId,
+					createdById: this.currentUserId!,
+					createdAt: now()
+				};
+				await this.#repo.saveImage(image);
+				this.imageCounts.set(taskId, this.imageCount(taskId) + 1);
+				added.push(image);
+				onSaved?.(image);
+			} catch (error) {
+				console.error(error);
+				errors.push(errorMessage(error));
+			}
+		}
+		return { added, errors };
+	}
+
+	async deleteImage(image: Pick<TaskImage, 'id' | 'taskId'>) {
+		const count = this.imageCount(image.taskId) - 1;
+		if (count > 0) this.imageCounts.set(image.taskId, count);
+		else this.imageCounts.delete(image.taskId);
+		await this.#persist(() => this.#repo.deleteImage(image.id));
 	}
 
 	// ─────────────────────────── etiquetas ───────────────────────────

@@ -1,19 +1,28 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 import {
+	areaProgress,
 	buildChildrenIndex,
 	effectiveStatus,
+	isComplete,
 	projectProgress,
 	taskProgress,
 	type ProgressNode
 } from '../src/lib/domain/progress.ts';
 import type { TaskStatus } from '../src/lib/domain/types.ts';
 
-const node = (id: string, status: TaskStatus = 'pending', parentId: string | null = null): ProgressNode => ({
-	id,
-	parentId,
-	status
-});
+const node = (
+	id: string,
+	status: TaskStatus = 'pending',
+	parentId: string | null = null,
+	kind: 'task' | 'event' = 'task'
+): ProgressNode => ({ id, parentId, status, kind });
+
+/** Proyecto con una tarea padre y `n` subtareas, de las que `closed` están completadas. */
+const projectWith = (prefix: string, n: number, closed: number): ProgressNode[] => [
+	node(`${prefix}-padre`),
+	...Array.from({ length: n }, (_, i) => node(`${prefix}-${i}`, i < closed ? 'done' : 'pending', `${prefix}-padre`))
+];
 
 describe('avance del proyecto', () => {
 	test('tarea con 2 subtareas: cerrar una = 50 % de la tarea y del proyecto', () => {
@@ -50,6 +59,46 @@ describe('avance del proyecto', () => {
 	test('nunca muestra 100 % si falta algo', () => {
 		const tasks = Array.from({ length: 200 }, (_, i) => node(`t${i}`, i === 0 ? 'pending' : 'done'));
 		expect(projectProgress(tasks).percent).toBe(99);
+	});
+});
+
+describe('avance del área', () => {
+	test('suma unidades de sus proyectos, no promedia porcentajes', () => {
+		const a = projectProgress(projectWith('a', 2, 1)); // 50 %
+		const b = projectProgress(projectWith('b', 10, 10)); // 100 %
+		expect(areaProgress([a, b])).toEqual({ done: 11, total: 12, percent: 92 });
+	});
+
+	test('es lo mismo que calcular sobre todas las tareas del área juntas', () => {
+		const a = projectWith('a', 3, 1);
+		const b = [...projectWith('b', 4, 4), node('suelta', 'done'), node('junta', 'pending', null, 'event')];
+		expect(areaProgress([projectProgress(a), projectProgress(b)])).toEqual(projectProgress([...a, ...b]));
+	});
+
+	test('cerrar una subtarea mueve la tarea, el proyecto y el área', () => {
+		const before = projectWith('a', 2, 0);
+		const after = projectWith('a', 2, 1);
+		const other = projectProgress(projectWith('b', 2, 0));
+		expect(areaProgress([projectProgress(before), other]).percent).toBe(0);
+		expect(areaProgress([projectProgress(after), other])).toEqual({ done: 1, total: 4, percent: 25 });
+	});
+
+	test('los eventos no cuentan en el área', () => {
+		const project = [node('t', 'done'), node('junta', 'pending', null, 'event')];
+		expect(areaProgress([projectProgress(project)])).toEqual({ done: 1, total: 1, percent: 100 });
+	});
+
+	test('área sin proyectos, o con proyectos vacíos = 0 % y no completa', () => {
+		expect(areaProgress([])).toEqual({ done: 0, total: 0, percent: 0 });
+		const empty = areaProgress([projectProgress([])]);
+		expect(empty.percent).toBe(0);
+		expect(isComplete(empty)).toBe(false);
+	});
+
+	test('nunca muestra 100 % si falta algo en algún proyecto', () => {
+		const big = projectProgress(projectWith('a', 199, 199));
+		const one = projectProgress(projectWith('b', 1, 0));
+		expect(areaProgress([big, one]).percent).toBe(99);
 	});
 });
 

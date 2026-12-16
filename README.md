@@ -34,6 +34,32 @@ Los **eventos** (juntas, eventos externos) no cuentan: no tienen estado ni subta
 
 El **estado de la tarea padre es automático**: todas las subtareas cerradas → *Completada*; alguna iniciada → *En progreso*; ninguna → *Pendiente*. Marcar el checkbox de una tarea padre completa (o reabre) todas sus subtareas.
 
+## Áreas de trabajo
+
+Como los *Spaces* de ClickUp: **Área → Proyecto → Tarea → Subtarea**.
+
+- El **avance del área suma las unidades de trabajo** de todos sus proyectos; no promedia porcentajes.
+  Proyecto A 1/2 (50 %) + Proyecto B 10/10 (100 %) → área 11/12 = **92 %** (el promedio daría 75 %).
+  Cerrar una subtarea mueve la tarea, el proyecto y el área.
+- El área es opcional: los proyectos sin área se agrupan en **«Sin área»** (ahí quedan los proyectos que ya existían).
+- **Borrar un área no borra nada más**: sus proyectos pasan a «Sin área» con todas sus tareas.
+- Menú lateral: proyectos agrupados por área (se pliegan y se recuerda), con el % del área y de cada proyecto; «+» al pasar por un área crea un proyecto en ella.
+- Página del área (`/area/[id]`): avance total, proyectos y las vistas **Tabla · Kanban · Calendario** con el trabajo de todos sus proyectos. En Kanban y Calendario, «Crear en» elige el proyecto donde se crea lo nuevo.
+- En el proyecto, arriba del título: el área (enlace) y «Mover» para cambiarlo de área.
+- Inicio agrupa los proyectos por área; «Mis pendientes» y el Calendario general se pueden filtrar por área.
+- Lo personal (sin proyecto) no pertenece a ninguna área.
+
+## Imágenes
+
+Toda tarea, subtarea o evento puede tener imágenes (sección **Imágenes** del panel de detalle).
+
+- Se agregan con **Agregar**, **arrastrando** archivos a cualquier parte del panel o **pegando** con <kbd>Ctrl</kbd>+<kbd>V</kbd> (capturas de pantalla).
+- Se guardan en **base64 sin el prefijo `data:`** (`TaskImage.data`) con su tipo, peso y medidas aparte: listo para JSON y para la API.
+- PNG/JPG/WebP chicos (≤ 1.5 MB y ≤ 2560 px) se guardan tal cual; los más grandes se reducen a 2560 px por lado y pasan a **WebP**. Los GIF se guardan sin cambios (animación). Máximo **5 MB** por imagen ya procesada. Reglas en `src/lib/domain/images.ts`.
+- Clic en una miniatura abre el visor (← → para navegar, Esc para cerrar); también se pueden descargar y eliminar.
+- La tabla y el Kanban muestran cuántas imágenes tiene cada tarea.
+- Viven en su propia tabla, no dentro de la tarea: al iniciar solo se **cuentan**; el contenido se lee al abrir la tarea. Borrar una tarea (o su proyecto) borra sus imágenes.
+
 ## Tareas y eventos
 
 Ambos se crean y editan con el mismo formulario (panel de detalle); arriba se elige **Tarea | Evento**.
@@ -69,15 +95,17 @@ La lógica está aislada en funciones puras para portarla tal cual a C#: avance 
 
 ```
 src/lib/domain/types.ts        Entidades (= tablas SQL / DTOs de C#)
-src/lib/domain/progress.ts     Cálculo de avance y estado automático
+src/lib/domain/progress.ts     Cálculo de avance (tarea, proyecto, área) y estado automático
 src/lib/domain/schedule.ts     Fechas y horas: reglas, mover, formato
+src/lib/domain/images.ts       Imágenes: cuándo reducir/convertir, base64, límites
+src/lib/utils/imageFile.ts     Archivo → base64 (canvas) y base64 → Blob para mostrar
 src/lib/data/repository.ts     Contrato de persistencia (DataRepository)
 src/lib/data/indexeddb.ts      Implementación actual con IndexedDB
 src/lib/data/seed.ts           Usuario por defecto + proyecto demo
 src/lib/stores/app.svelte.ts   Estado reactivo; sincroniza el estado de los padres
 src/lib/components/            Tabla, panel de detalle, etiquetas, etc.
 src/lib/components/calendar/   Vistas Mes y Semana y el arrastre compartido
-src/routes/                    Inicio, /calendario y /proyecto/[id]
+src/routes/                    Inicio, /calendario, /area/[id] y /proyecto/[id]
 ```
 
 ## Paso a API en C# + SQL
@@ -90,10 +118,15 @@ Tablas sugeridas (los IDs ya son GUID):
 
 ```
 Users     (Id, Name, Email, CreatedAt)
-Projects  (Id, Name, Description, OwnerId → Users, CreatedAt, UpdatedAt)
+Areas     (Id, Name, Description, Color, SortOrder, CreatedAt, UpdatedAt)
+Projects  (Id, AreaId → Areas NULL, Name, Description, OwnerId → Users, CreatedAt, UpdatedAt)
+          -- al borrar un área: UPDATE Projects SET AreaId = NULL (ON DELETE SET NULL)
 Tags      (Id, Name, Color, CreatedAt)
 Tasks     (Id, ProjectId → Projects NULL, ParentId → Tasks NULL, Kind ('task' | 'event'), Title, Description, Status,
            AssigneeId → Users NULL, StartDate DATE NULL, DueDate DATE NULL, StartTime TIME NULL, EndTime TIME NULL,
            SortOrder, CreatedById, CreatedAt, UpdatedAt, CompletedAt NULL)
 TaskTags  (TaskId → Tasks, TagId → Tags)   -- en IndexedDB es el arreglo Task.tagIds
+TaskImages(Id, TaskId → Tasks ON DELETE CASCADE, FileName, ContentType, SizeBytes, Width, Height,
+           DataBase64 NVARCHAR(MAX), CreatedById → Users, CreatedAt)
+          -- GET /api/workspace devuelve solo el conteo por tarea; GET /api/tasks/{id}/images trae el base64
 ```

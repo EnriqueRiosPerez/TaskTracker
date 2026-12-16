@@ -1,11 +1,11 @@
-import type { Project, Tag, Task, User } from '#lib/domain/types.ts';
+import type { Area, Project, Tag, Task, User } from '#lib/domain/types.ts';
 import type { DataRepository } from './repository.ts';
 
 export const CURRENT_USER_KEY = 'currentUserId';
 
 /**
  * Primera ejecución: crea el usuario por defecto (sin login por ahora) y el
- * ejemplo que describiste, para ver la lógica de avance funcionando.
+ * ejemplo que describiste, dentro de un área demo, para ver la lógica de avance funcionando.
  */
 export async function seedWorkspace(repo: DataRepository): Promise<void> {
 	const ts = new Date().toISOString();
@@ -16,8 +16,19 @@ export async function seedWorkspace(repo: DataRepository): Promise<void> {
 	const backend: Tag = { id: id(), name: 'backend', color: 'blue', createdAt: ts };
 	const front: Tag = { id: id(), name: 'front', color: 'purple', createdAt: ts };
 
+	const area: Area = {
+		id: id(),
+		name: 'Área demo',
+		description: 'Un área agrupa proyectos; su avance suma las subtareas de todos ellos.',
+		color: 'blue',
+		sortOrder: 1,
+		createdAt: ts,
+		updatedAt: ts
+	};
+
 	const project: Project = {
 		id: id(),
+		areaId: area.id,
 		name: 'Proyecto demo',
 		description:
 			'Marca como completada una subtarea y observa cómo cambia el avance de la tarea y del proyecto.',
@@ -74,6 +85,7 @@ export async function seedWorkspace(repo: DataRepository): Promise<void> {
 	await repo.saveUser(user);
 	await repo.saveTag(backend);
 	await repo.saveTag(front);
+	await repo.saveArea(area);
 	await repo.saveProject(project);
 	await repo.saveTasks([task, ...subtasks, meeting]);
 	await repo.setSetting(CURRENT_USER_KEY, user.id);

@@ -2,19 +2,97 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { isComplete } from '#lib/domain/progress.ts';
+	import type { Area, ID } from '#lib/domain/types.ts';
 	import { store } from '#lib/stores/app.svelte.ts';
-	import { ui } from '#lib/stores/ui.svelte.ts';
+	import { NO_AREA, ui } from '#lib/stores/ui.svelte.ts';
+	import AreaBadge from './AreaBadge.svelte';
 	import Avatar from './Avatar.svelte';
 	import EditableText from './EditableText.svelte';
 	import Icon from './Icon.svelte';
 	import ThemeSwitch from './ThemeSwitch.svelte';
 
-	async function newProject() {
-		const project = await store.createProject();
+	let withoutArea = $derived(store.projectsOf(null));
+
+	async function newArea() {
+		const area = await store.createArea();
+		ui.focusId = area.id;
+		await goto(resolve('/area/[id]', { id: area.id }));
+	}
+
+	async function newProject(areaId: ID | null = null) {
+		const project = await store.createProject('', areaId);
+		const key = areaId ?? NO_AREA;
+		if (ui.collapsedAreas.has(key)) ui.toggleArea(key);
 		ui.focusId = project.id;
 		await goto(resolve('/proyecto/[id]', { id: project.id }));
 	}
 </script>
+
+{#snippet group(area: Area | null)}
+	{@const key = area?.id ?? NO_AREA}
+	{@const open = !ui.collapsedAreas.has(key)}
+	{@const progress = store.progressOfArea(area?.id ?? null)}
+	{@const projects = store.projectsOf(area?.id ?? null)}
+	{@const name = area ? area.name || 'Sin título' : 'Sin área'}
+	<li class="group">
+		<div class="area-row" class:active={!!area && page.route.id === '/area/[id]' && page.params.id === area.id}>
+			<button
+				type="button"
+				class="toggle"
+				aria-expanded={open}
+				aria-label="{open ? 'Plegar' : 'Desplegar'} {name}"
+				onclick={() => ui.toggleArea(key)}
+			>
+				<span class="chev" class:open><Icon name="chevron" size={13} /></span>
+			</button>
+			{#if area}
+				<a class="area-link" href={resolve('/area/[id]', { id: area.id })}>
+					<AreaBadge {area} size={18} />
+					<span class="name">{name}</span>
+				</a>
+			{:else}
+				<span class="area-link no-area">
+					<Icon name="folder" size={16} />
+					<span class="name">{name}</span>
+				</span>
+			{/if}
+			<button
+				type="button"
+				class="icon-btn add-in"
+				aria-label="Nuevo proyecto en {name}"
+				title="Nuevo proyecto en {name}"
+				onclick={() => newProject(area?.id ?? null)}
+			>
+				<Icon name="plus" size={14} />
+			</button>
+			{#if area}
+				<span class="pct" class:complete={isComplete(progress)} title="Avance del área">{progress.percent}%</span>
+			{/if}
+		</div>
+
+		{#if open}
+			<ul class="projects">
+				{#each projects as project (project.id)}
+					{@const projectProgress = store.progressOfProject(project.id)}
+					<li>
+						<a
+							class="nav-item project"
+							class:active={page.route.id === '/proyecto/[id]' && page.params.id === project.id}
+							href={resolve('/proyecto/[id]', { id: project.id })}
+						>
+							<Icon name="page" size={15} />
+							<span class="name">{project.name || 'Sin título'}</span>
+							<span class="pct" class:complete={isComplete(projectProgress)}>{projectProgress.percent}%</span>
+						</a>
+					</li>
+				{:else}
+					<li class="empty nested">Sin proyectos</li>
+				{/each}
+			</ul>
+		{/if}
+	</li>
+{/snippet}
 
 <nav class="sidebar" class:open={ui.sidebarOpen} aria-label="Navegación">
 	<div class="brand">
@@ -30,34 +108,27 @@
 	</a>
 
 	<div class="section-head">
-		<span>Proyectos</span>
-		<button type="button" class="icon-btn" aria-label="Nuevo proyecto" title="Nuevo proyecto" onclick={newProject}>
+		<span>Áreas</span>
+		<button type="button" class="icon-btn" aria-label="Nueva área" title="Nueva área" onclick={newArea}>
 			<Icon name="plus" size={15} />
 		</button>
 	</div>
 
-	<ul class="projects">
-		{#each store.sortedProjects as project (project.id)}
-			{@const progress = store.progressOfProject(project.id)}
-			<li>
-				<a
-					class="nav-item"
-					class:active={page.params.id === project.id}
-					href={resolve('/proyecto/[id]', { id: project.id })}
-				>
-					<Icon name="page" size={16} />
-					<span class="project-name">{project.name || 'Sin título'}</span>
-					<span class="pct" class:complete={progress.total > 0 && progress.done === progress.total}>
-						{progress.percent}%
-					</span>
-				</a>
-			</li>
+	<ul class="groups">
+		{#each store.sortedAreas as area (area.id)}
+			{@render group(area)}
 		{:else}
-			<li class="empty">Aún no hay proyectos</li>
+			<li class="empty">Crea un área para agrupar tus proyectos.</li>
 		{/each}
+		{#if withoutArea.length > 0}
+			{@render group(null)}
+		{/if}
 	</ul>
 
-	<button type="button" class="nav-item add" onclick={newProject}>
+	<button type="button" class="nav-item add" onclick={newArea}>
+		<Icon name="plus" size={16} /> Nueva área
+	</button>
+	<button type="button" class="nav-item add" onclick={() => newProject()}>
 		<Icon name="plus" size={16} /> Nuevo proyecto
 	</button>
 
@@ -158,6 +229,7 @@
 		color: var(--text-faint);
 	}
 
+	.groups,
 	.projects {
 		display: grid;
 		gap: 1px;
@@ -166,7 +238,96 @@
 		list-style: none;
 	}
 
-	.project-name {
+	.groups {
+		margin-bottom: 6px;
+	}
+
+	.area-row {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		min-height: 30px;
+		padding-right: 8px;
+		border-radius: 6px;
+	}
+
+	.area-row:hover {
+		background: var(--bg-hover);
+		color: var(--text);
+	}
+
+	.area-row.active {
+		background: var(--bg-active);
+		color: var(--text);
+	}
+
+	.toggle {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 20px;
+		height: 24px;
+		margin-left: 2px;
+		padding: 0;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--text-faint);
+	}
+
+	.toggle:hover {
+		color: var(--text);
+	}
+
+	.chev {
+		display: grid;
+		transition: rotate 0.15s ease;
+	}
+
+	.chev.open {
+		rotate: 90deg;
+	}
+
+	.area-link {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		padding: 4px 4px 4px 2px;
+		color: inherit;
+		font-weight: 500;
+		text-decoration: none;
+	}
+
+	.area-link.no-area {
+		color: var(--text-faint);
+		font-weight: 400;
+	}
+
+	.add-in {
+		width: 22px;
+		height: 22px;
+	}
+
+	/* En pantallas con mouse, «+» aparece al pasar por el área. */
+	@media (hover: hover) {
+		.add-in {
+			opacity: 0;
+		}
+
+		.area-row:hover .add-in,
+		.add-in:focus-visible {
+			opacity: 1;
+		}
+	}
+
+	.nav-item.project {
+		min-height: 28px;
+		padding-left: 30px;
+	}
+
+	.name {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
@@ -188,6 +349,11 @@
 		padding: 4px 8px;
 		font-size: 13px;
 		color: var(--text-faint);
+	}
+
+	.empty.nested {
+		padding-left: 52px;
+		font-size: 12px;
 	}
 
 	.add {

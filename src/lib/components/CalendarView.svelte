@@ -19,16 +19,27 @@
 	import { label, sortEntries, type SpanEntry } from './calendar/entries.ts';
 	import WeekGrid from './calendar/WeekGrid.svelte';
 	import WeekRow from './calendar/WeekRow.svelte';
+	import CreateInSelect from './CreateInSelect.svelte';
 	import Icon from './Icon.svelte';
 
-	/** `projectId = null`: calendario general (todos los proyectos y lo personal). */
-	let { projectId }: { projectId: ID | null } = $props();
+	/**
+	 * Un proyecto, un área (todos sus proyectos, sin lo personal) o, si no se da ninguno,
+	 * el calendario general (todos los proyectos y lo personal).
+	 */
+	let { projectId = null, areaId = null }: { projectId?: ID | null; areaId?: ID | null } = $props();
 
+	/** Muestra de qué proyecto es cada elemento (área y general). */
 	let global = $derived(projectId === null);
+	let areaProjects = $derived(!projectId && areaId ? store.projectsOf(areaId) : []);
+	let chosen = $state<ID | null>(null);
+	/** Dónde se crea lo nuevo: el proyecto; en un área, el elegido en «Crear en»; en el general, personal. */
+	let createIn = $derived(
+		projectId ?? (areaProjects.find((p) => p.id === chosen) ?? areaProjects[0])?.id ?? null
+	);
 	const ctl = new CalendarController({
-		projectId: () => projectId,
-		// En un proyecto, seleccionar días crea una tarea; en el general, un evento personal.
-		dayKind: () => (projectId === null ? 'event' : 'task')
+		projectId: () => createIn,
+		// En un proyecto (o área), seleccionar días crea una tarea; en el general, un evento personal.
+		dayKind: () => (createIn === null ? 'event' : 'task')
 	});
 
 	const today = todayKey();
@@ -62,7 +73,9 @@
 			: formatWeekTitle(rangeStart, rangeEnd)
 	);
 
-	let items = $derived(store.calendarItems(projectId));
+	let items = $derived(
+		projectId ? store.calendarItems(projectId) : areaId ? store.areaTasks(areaId) : store.calendarItems(null)
+	);
 	let entries = $derived.by(() => {
 		const list: SpanEntry[] = [];
 		for (const task of items) {
@@ -95,7 +108,7 @@
 	}
 
 	function addOn(key: string) {
-		ctl.create({ kind: projectId === null ? 'event' : 'task', dueDate: key });
+		ctl.create({ kind: createIn === null ? 'event' : 'task', dueDate: key });
 	}
 
 	/** «+ Evento»: hoy a la siguiente hora (o el primer día de lo que se está viendo). */
@@ -165,6 +178,9 @@
 				<button type="button" aria-pressed={mode === 'month'} onclick={() => ui.setCalendarMode('month')}>Mes</button>
 				<button type="button" aria-pressed={mode === 'week'} onclick={() => ui.setCalendarMode('week')}>Semana</button>
 			</div>
+			{#if areaProjects.length > 0}
+				<CreateInSelect projects={areaProjects} value={createIn} onChange={(id) => (chosen = id)} />
+			{/if}
 			<button type="button" class="new-event" onclick={addEvent}>
 				<Icon name="plus" size={14} /> Evento
 			</button>

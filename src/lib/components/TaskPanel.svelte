@@ -10,6 +10,7 @@
 	import DateRange from './DateRange.svelte';
 	import EditableText from './EditableText.svelte';
 	import Icon from './Icon.svelte';
+	import ImageGallery from './ImageGallery.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import StatusSelect from './StatusSelect.svelte';
 	import TagChip from './TagChip.svelte';
@@ -17,10 +18,34 @@
 
 	let current = $derived(store.task(ui.openTaskId));
 	let project = $derived(store.project(current?.projectId));
+	let area = $derived(store.area(project?.areaId));
 	let parent = $derived(store.task(current?.parentId));
 	let subtasks = $derived(current ? store.subtasks(current.id) : []);
 	let progress = $derived(current ? store.progressOfTask(current) : null);
 	let newSubtask = $state('');
+	let gallery = $state<ImageGallery>();
+	/** Se están arrastrando archivos sobre el panel. */
+	let dropping = $state(false);
+
+	const hasFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files');
+
+	function onDragOver(event: DragEvent) {
+		if (!hasFiles(event)) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+		dropping = true;
+	}
+
+	function onDragLeave(event: DragEvent & { currentTarget: HTMLElement }) {
+		if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dropping = false;
+	}
+
+	function onDrop(event: DragEvent) {
+		if (!hasFiles(event)) return;
+		event.preventDefault();
+		dropping = false;
+		gallery?.addFiles([...(event.dataTransfer?.files ?? [])]);
+	}
 
 	// Si la tarea abierta se elimina, se cierra el panel.
 	$effect(() => {
@@ -39,7 +64,9 @@
 			// Después de que el título pendiente (si lo hay) se guarde al desmontarse el panel.
 			setTimeout(() => {
 				const draft = store.task(closed);
-				if (draft && !draft.title.trim() && !draft.description.trim()) store.deleteTask(closed);
+				if (draft && !draft.title.trim() && !draft.description.trim() && store.imageCount(closed) === 0) {
+					store.deleteTask(closed);
+				}
 			}, 0);
 		});
 	});
@@ -79,11 +106,27 @@
 	{@const canBeEvent = store.canBeEvent(task)}
 	<aside
 		class="panel"
+		class:dropping
 		aria-label={isEvent ? 'Detalle del evento' : 'Detalle de la tarea'}
 		transition:fly={{ x: 48, duration: 180 }}
+		ondragover={onDragOver}
+		ondragleave={onDragLeave}
+		ondrop={onDrop}
 	>
+		{#if dropping}
+			<div class="drop-overlay" aria-hidden="true">
+				<Icon name="image" size={28} />
+				<span>Suelta para adjuntar las imágenes</span>
+			</div>
+		{/if}
 		<header class="panel-header">
 			<nav class="crumbs" aria-label="Ubicación">
+				{#if area}
+					<a href={resolve('/area/[id]', { id: area.id })} onclick={() => ui.closePanel()}>
+						{area.name || 'Sin título'}
+					</a>
+					<span class="sep">/</span>
+				{/if}
 				{#if project}
 					<a href={resolve('/proyecto/[id]', { id: project.id })} onclick={() => ui.closePanel()}>
 						{project.name || 'Sin título'}
@@ -172,9 +215,22 @@
 									onchange={(event) => store.moveToProject(task.id, event.currentTarget.value || null)}
 								>
 									<option value="">Personal (sin proyecto)</option>
-									{#each store.sortedProjects as option (option.id)}
-										<option value={option.id}>{option.name || 'Sin título'}</option>
+									{#each store.sortedAreas as group (group.id)}
+										{#if store.projectsOf(group.id).length > 0}
+											<optgroup label={group.name || 'Sin título'}>
+												{#each store.projectsOf(group.id) as option (option.id)}
+													<option value={option.id}>{option.name || 'Sin título'}</option>
+												{/each}
+											</optgroup>
+										{/if}
 									{/each}
+									{#if store.projectsOf(null).length > 0}
+										<optgroup label="Sin área">
+											{#each store.projectsOf(null) as option (option.id)}
+												<option value={option.id}>{option.name || 'Sin título'}</option>
+											{/each}
+										</optgroup>
+									{/if}
 								</select>
 							</dd>
 						</div>
@@ -215,6 +271,8 @@
 						onCommit={(description) => store.updateTask(task.id, { description })}
 					/>
 				</section>
+
+				<ImageGallery bind:this={gallery} {task} />
 
 				{#if !task.parentId && !isEvent}
 					<section class="block">
@@ -274,6 +332,22 @@
 		width: min(520px, 100vw);
 		background: var(--bg);
 		box-shadow: var(--shadow-panel);
+	}
+
+	.drop-overlay {
+		position: absolute;
+		inset: 8px;
+		z-index: 5;
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: 10px;
+		border: 2px dashed var(--accent);
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--bg) 82%, var(--accent));
+		color: var(--accent);
+		font-weight: 500;
+		pointer-events: none;
 	}
 
 	.panel-header {

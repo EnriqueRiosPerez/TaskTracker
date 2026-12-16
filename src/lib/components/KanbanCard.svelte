@@ -3,6 +3,7 @@
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { formatWhen } from '#lib/domain/schedule.ts';
+	import Icon from './Icon.svelte';
 	import { todayKey } from '#lib/utils/dates.ts';
 	import Avatar from './Avatar.svelte';
 	import Checkbox from './Checkbox.svelte';
@@ -12,6 +13,7 @@
 	let {
 		task,
 		showParent = false,
+		showProject = false,
 		dragging = false,
 		onDragStart,
 		onDragEnd
@@ -19,6 +21,8 @@
 		task: Task;
 		/** Muestra la tarea padre encima del título (modo «Subtareas»). */
 		showParent?: boolean;
+		/** Muestra el proyecto encima del título (tablero de un área). */
+		showProject?: boolean;
 		dragging?: boolean;
 		onDragStart: () => void;
 		onDragEnd: () => void;
@@ -30,9 +34,15 @@
 	let subtasks = $derived(store.subtasks(task.id));
 	let tags = $derived(store.tagsOf(task));
 	let parent = $derived(showParent ? store.task(task.parentId) : undefined);
+	let crumb = $derived(
+		[showProject && (store.project(task.projectId)?.name || 'Sin título'), parent && (parent.title || 'Sin título')]
+			.filter(Boolean)
+			.join(' › ')
+	);
 	let assignee = $derived(store.user(task.assigneeId));
 	let when = $derived(formatWhen(task));
 	let overdue = $derived(!!task.dueDate && task.dueDate < todayKey() && status !== 'done');
+	let imageCount = $derived(store.imageCount(task.id));
 
 	function open() {
 		ui.openTaskId = task.id;
@@ -52,8 +62,8 @@
 	}}
 	ondragend={onDragEnd}
 >
-	{#if parent}
-		<p class="crumb">{parent.title || 'Sin título'}</p>
+	{#if crumb}
+		<p class="crumb">{crumb}</p>
 	{/if}
 
 	<div class="title-line">
@@ -105,10 +115,15 @@
 		</ul>
 	{/if}
 
-	{#if assignee || when}
+	{#if assignee || when || imageCount}
 		<footer>
 			{#if assignee}
 				<span class="assignee"><Avatar name={assignee.name} size={18} />{assignee.name}</span>
+			{/if}
+			{#if imageCount}
+				<span class="images" title="{imageCount} {imageCount === 1 ? 'imagen' : 'imágenes'}">
+					<Icon name="image" size={13} />{imageCount}
+				</span>
 			{/if}
 			{#if when}
 				<span class="due" class:overdue>{when}</span>
@@ -249,6 +264,14 @@
 		align-items: center;
 		gap: 6px;
 		min-width: 0;
+	}
+
+	.images {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-faint);
 	}
 
 	.due {

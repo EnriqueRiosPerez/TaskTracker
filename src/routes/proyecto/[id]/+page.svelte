@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import AreaBadge from '#lib/components/AreaBadge.svelte';
 	import CalendarView from '#lib/components/CalendarView.svelte';
 	import EditableText from '#lib/components/EditableText.svelte';
 	import Icon, { type IconName } from '#lib/components/Icon.svelte';
@@ -17,6 +18,7 @@
 	];
 
 	let project = $derived(store.project(page.params.id));
+	let area = $derived(store.areaOfProject(page.params.id));
 	let progress = $derived(store.progressOfProject(page.params.id ?? ''));
 	let counts = $derived(store.countTasks(page.params.id ?? ''));
 	let view = $derived(VIEWS.find((v) => v.id === page.url.searchParams.get('vista'))?.id ?? 'tabla');
@@ -28,7 +30,7 @@
 
 	async function removeProject(id: string, name: string) {
 		if (!confirm(`¿Eliminar el proyecto "${name || 'Sin título'}" y todas sus tareas?`)) return;
-		await goto(resolve('/'));
+		await goto(area ? resolve('/area/[id]', { id: area.id }) : resolve('/'));
 		await store.deleteProject(id);
 	}
 </script>
@@ -46,6 +48,32 @@
 	{@const current = project}
 	<div class="page">
 		<header class="head">
+			<div class="crumbs">
+				{#if area}
+					<a class="crumb-area" href={resolve('/area/[id]', { id: area.id })}>
+						<AreaBadge {area} size={16} />
+						<span>{area.name || 'Sin título'}</span>
+					</a>
+				{:else}
+					<span class="crumb-area none"><Icon name="folder" size={14} /> Sin área</span>
+				{/if}
+				{#if store.sortedAreas.length > 0}
+					<label class="move" title="Mover el proyecto a otra área">
+						Mover
+						<Icon name="chevron" size={12} />
+						<select
+							aria-label="Área del proyecto"
+							value={area?.id ?? ''}
+							onchange={(event) => store.updateProject(current.id, { areaId: event.currentTarget.value || null })}
+						>
+							<option value="">Sin área</option>
+							{#each store.sortedAreas as option (option.id)}
+								<option value={option.id}>{option.name || 'Sin título'}</option>
+							{/each}
+						</select>
+					</label>
+				{/if}
+			</div>
 			<div class="title-row">
 				<EditableText
 					class="project-title"
@@ -120,6 +148,63 @@
 
 	.head {
 		margin-bottom: 24px;
+	}
+
+	.crumbs {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin: 0 0 8px -6px;
+		font-size: 13px;
+	}
+
+	.crumb-area {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		padding: 2px 6px;
+		border-radius: 5px;
+		color: var(--text-muted);
+		text-decoration: none;
+	}
+
+	a.crumb-area:hover {
+		background: var(--bg-hover);
+		color: var(--text);
+	}
+
+	.crumb-area.none {
+		color: var(--text-faint);
+	}
+
+	/* El <select> va encima, transparente: se ve «Mover ›» y se abre la lista nativa. */
+	.move {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		padding: 2px 6px;
+		border-radius: 5px;
+		color: var(--text-faint);
+	}
+
+	.move:hover {
+		background: var(--bg-hover);
+		color: var(--text);
+	}
+
+	.move:focus-within {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+
+	.move select {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		opacity: 0;
+		cursor: pointer;
 	}
 
 	.title-row {
