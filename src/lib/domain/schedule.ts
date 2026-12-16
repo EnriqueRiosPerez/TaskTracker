@@ -1,0 +1,174 @@
+/**
+ * Cuándo ocurre una tarea o un evento.
+ *
+ * Se guardan fechas `YYYY-MM-DD` (inicio y fin) y, opcionalmente, horas `HH:MM`:
+ *   - sin horas → «todo el día»: en el calendario es una barra de día(s) completo(s);
+ *   - con horas → la hora de inicio va en el día de inicio y la de fin en el día de fin.
+ *     Si además empieza y termina el mismo día, la vista Semana lo dibuja en su horario.
+ *
+ * Funciones puras (sin Svelte ni IndexedDB) para probarlas y portarlas tal cual a C#.
+ */
+import { addDays, diffDays, formatRange, formatShort, spanOf } from '../utils/dates.ts';
+
+/** Los campos de fecha y hora de una tarea/evento, tal como se guardan. */
+export interface When {
+	startDate: string | null;
+	dueDate: string | null;
+	startTime: string | null;
+	endTime: string | null;
+}
+
+/** Dónde se dibuja en el calendario: días (inclusive) y, si tiene hora, minutos desde la medianoche. */
+export interface Placement {
+	start: string;
+	end: string;
+	/** `null` = todo el día. */
+	startMin: number | null;
+	endMin: number | null;
+}
+
+export const DAY_MINUTES = 24 * 60;
+export const LAST_MINUTE = DAY_MINUTES - 1;
+/** Al arrastrar, las horas se ajustan a cuartos de hora. */
+export const SNAP = 15;
+/** Duración de un evento nuevo o de uno que pasa de «todo el día» a tener hora. */
+export const DEFAULT_DURATION = 60;
+
+const NO_DATES: When = { startDate: null, dueDate: null, startTime: null, endTime: null };
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+export function toMinutes(time: string): number {
+	const [hours, minutes] = time.split(':').map(Number);
+	return hours * 60 + minutes;
+}
+
+/** Minutos → `HH:MM`. El día termina en 23:59 (un `<input type="time">` no acepta 24:00). */
+export function fromMinutes(minutes: number): string {
+	const m = clamp(Math.round(minutes), 0, LAST_MINUTE);
+	return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+}
+
+export const snapDown = (minutes: number, step = SNAP) => Math.floor(minutes / step) * step;
+export const snapNearest = (minutes: number, step = SNAP) => Math.round(minutes / step) * step;
+
+/** Inicio de la siguiente hora en punto (como máximo 23:00), para eventos nuevos. */
+export function nextHour(now = new Date()): number {
+	return Math.min(23 * 60, (now.getHours() + 1) * 60);
+}
+
+export function placementOf(when: When): Placement | null {
+	const span = spanOf(when);
+	if (!span) return null;
+	if (when.startTime === null || when.endTime === null) return { ...span, startMin: null, endMin: null };
+	return { ...span, startMin: toMinutes(when.startTime), endMin: toMinutes(when.endTime) };
+}
+
+/** Tiene hora y empieza y termina el mismo día → va en la rejilla de horas de la vista Semana. */
+export const inTimeGrid = (p: Placement) => p.startMin !== null && p.endMin !== null && p.start === p.end;
+
+/** Duración total en minutos (los de «todo el día» cuentan días completos). */
+export function durationMinutes(p: Placement): number {
+	const days = diffDays(p.start, p.end);
+	if (p.startMin === null || p.endMin === null) return (days + 1) * DAY_MINUTES;
+	return days * DAY_MINUTES + p.endMin - p.startMin;
+}
+
+/**
+ * Para guardar. Un solo día se guarda como fecha límite (`dueDate`),
+ * salvo que la tarea solo tuviera fecha de inicio (`keepStartOnly`).
+ */
+export function toWhen(p: Placement | null, keepStartOnly = false): When {
+	if (!p) return { ...NO_DATES };
+	const startTime = p.startMin === null ? null : fromMinutes(p.startMin);
+	const endTime = p.endMin === null ? null : fromMinutes(p.endMin);
+	if (p.start !== p.end) return { startDate: p.start, dueDate: p.end, startTime, endTime };
+	return keepStartOnly
+		? { startDate: p.start, dueDate: null, startTime, endTime }
+		: { startDate: null, dueDate: p.end, startTime, endTime };
+}
+
+/**
+ * Mover a otro día conservando cuántos días dura.
+ * `keepTime`: conserva las horas (vista Mes); si no, queda de todo el día (fila «Todo el día» de la vista Semana).
+ */
+export function moveToDay(p: Placement | null, start: string, keepTime: boolean): Placement {
+	if (!p) return { start, end: start, startMin: null, endMin: null };
+	const end = addDays(start, diffDays(p.start, p.end));
+	return keepTime ? { ...p, start, end } : { start, end, startMin: null, endMin: null };
+}
+
+/**
+ * Mover a una hora de un día (vista Semana).
+ * Si ya tenía hora en un solo día conserva su duración; si no, queda de 1 hora.
+ * Nunca se sale del día.
+ */
+export function moveToTime(p: Placement | null, day: string, startMin: number): Placement {
+	const duration =
+		p && inTimeGrid(p) && p.endMin! > p.startMin! ? p.endMin! - p.startMin! : DEFAULT_DURATION;
+	const start = clamp(startMin, 0, DAY_MINUTES - duration);
+	return { start: day, end: day, startMin: start, endMin: Math.min(start + duration, LAST_MINUTE) };
+}
+
+/**
+ * Reglas al guardar fechas y horas:
+ *   - sin fechas no hay horas;
+ *   - inicio ≤ fin;
+ *   - las horas van en pareja (si falta una, se completa con 1 hora de duración);
+ *   - en un solo día, la hora de fin es posterior a la de inicio.
+ */
+export function normalizeWhen(when: When): When {
+	let { startDate, dueDate } = when;
+	if (!startDate && !dueDate) return { ...NO_DATES };
+	if (startDate && dueDate && startDate > dueDate) [startDate, dueDate] = [dueDate, startDate];
+	if (when.startTime === null && when.endTime === null) {
+		return { startDate, dueDate, startTime: null, endTime: null };
+	}
+
+	let start =
+		when.startTime === null
+			? Math.max(0, toMinutes(when.endTime!) - DEFAULT_DURATION)
+			: toMinutes(when.startTime);
+	let end =
+		when.endTime === null ? Math.min(LAST_MINUTE, start + DEFAULT_DURATION) : toMinutes(when.endTime);
+
+	const singleDay = !startDate || !dueDate || startDate === dueDate;
+	if (singleDay && end <= start) {
+		end = Math.min(LAST_MINUTE, start + DEFAULT_DURATION);
+		if (end <= start) start = end - SNAP;
+	}
+	return { startDate, dueDate, startTime: fromMinutes(start), endTime: fromMinutes(end) };
+}
+
+/** «10:00–11:30». Vacío si es de todo el día. */
+export function formatTimes(p: Placement): string {
+	if (p.startMin === null || p.endMin === null) return '';
+	return `${fromMinutes(p.startMin)}–${fromMinutes(p.endMin)}`;
+}
+
+/** «26 nov», «26–29 nov», «26 nov, 10:00–11:00», «26 nov 22:00 – 27 nov 02:00». */
+export function formatPlacement(p: Placement): string {
+	if (p.startMin === null || p.endMin === null) return formatRange(p.start, p.end);
+	if (p.start === p.end) return `${formatShort(p.start)}, ${formatTimes(p)}`;
+	return `${formatShort(p.start)} ${fromMinutes(p.startMin)} – ${formatShort(p.end)} ${fromMinutes(p.endMin)}`;
+}
+
+export function formatWhen(when: When): string {
+	const p = placementOf(when);
+	return p ? formatPlacement(p) : '';
+}
+
+/** «45 min», «1 h», «1 h 30 min», «26 h». */
+export function formatDuration(minutes: number): string {
+	const hours = Math.floor(minutes / 60);
+	const rest = minutes % 60;
+	if (hours === 0) return `${rest} min`;
+	return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+/** Ya terminó (para atenuar eventos pasados). */
+export function hasEnded(p: Placement, today: string, nowMinutes: number): boolean {
+	if (p.end !== today) return p.end < today;
+	return p.endMin !== null && p.endMin <= nowMinutes;
+}

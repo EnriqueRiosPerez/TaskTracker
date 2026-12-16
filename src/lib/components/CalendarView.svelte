@@ -1,0 +1,509 @@
+<script lang="ts">
+	import { formatPlacement, formatTimes, type Placement } from '#lib/domain/schedule.ts';
+	import type { ID, Task } from '#lib/domain/types.ts';
+	import { newEventWhen, store } from '#lib/stores/app.svelte.ts';
+	import { ui } from '#lib/stores/ui.svelte.ts';
+	import {
+		addDays,
+		formatLong,
+		formatWeekTitle,
+		fromKey,
+		monthGridOf,
+		spanOf,
+		todayKey,
+		toKey,
+		weekOf,
+		WEEKDAYS
+	} from '#lib/utils/dates.ts';
+	import { CalendarController } from './calendar/controller.svelte.ts';
+	import { label, sortEntries, type SpanEntry } from './calendar/entries.ts';
+	import WeekGrid from './calendar/WeekGrid.svelte';
+	import WeekRow from './calendar/WeekRow.svelte';
+	import Icon from './Icon.svelte';
+
+	/** `projectId = null`: calendario general (todos los proyectos y lo personal). */
+	let { projectId }: { projectId: ID | null } = $props();
+
+	let global = $derived(projectId === null);
+	const ctl = new CalendarController({
+		projectId: () => projectId,
+		// En un proyecto, seleccionar días crea una tarea; en el general, un evento personal.
+		dayKind: () => (projectId === null ? 'event' : 'task')
+	});
+
+	const today = todayKey();
+	const minutesNow = () => {
+		const d = new Date();
+		return d.getHours() * 60 + d.getMinutes();
+	};
+	let nowMin = $state(minutesNow());
+	$effect(() => {
+		const timer = setInterval(() => (nowMin = minutesNow()), 60_000);
+		return () => clearInterval(timer);
+	});
+
+	// Mientras se arrastra, escuchar el mouse en toda la ventana.
+	$effect(() => {
+		if (!ctl.active) return;
+		return ctl.listen();
+	});
+
+	let mode = $derived(ui.calendarMode);
+	let cursor = $state(today);
+	let weeks = $derived(mode === 'month' ? monthGridOf(cursor) : [weekOf(cursor)]);
+	/** Días que «cuentan» en esta vista: los del mes, o los 7 de la semana. */
+	let rangeDays = $derived(mode === 'month' ? weeks.flat().filter((d) => d.inMonth) : weeks[0]);
+	let rangeStart = $derived(rangeDays[0].key);
+	let rangeEnd = $derived(rangeDays[rangeDays.length - 1].key);
+
+	let title = $derived(
+		mode === 'month'
+			? new Intl.DateTimeFormat('es', { month: 'long', year: 'numeric' }).format(fromKey(cursor))
+			: formatWeekTitle(rangeStart, rangeEnd)
+	);
+
+	let items = $derived(store.calendarItems(projectId));
+	let entries = $derived.by(() => {
+		const list: SpanEntry[] = [];
+		for (const task of items) {
+			const p = ctl.placementFor(task);
+			if (p) list.push({ item: { task, p }, start: p.start, end: p.end });
+		}
+		return sortEntries(list);
+	});
+	let inRange = $derived(entries.filter((e) => e.start <= rangeEnd && e.end >= rangeStart).length);
+	let undated = $derived(
+		items.filter((t) => !spanOf(t) && (t.kind === 'event' || store.statusOf(t) !== 'done'))
+	);
+	let agenda = $derived(
+		rangeDays
+			.map((day) => ({ day, items: entries.filter((e) => e.start <= day.key && e.end >= day.key) }))
+			.filter((entry) => entry.items.length > 0)
+	);
+
+	function shift(delta: number) {
+		if (mode === 'week') {
+			cursor = addDays(cursor, delta * 7);
+			return;
+		}
+		const date = fromKey(cursor);
+		cursor = toKey(new Date(date.getFullYear(), date.getMonth() + delta, 1));
+	}
+
+	function open(task: Task) {
+		ui.openTaskId = task.id;
+	}
+
+	function addOn(key: string) {
+		ctl.create({ kind: projectId === null ? 'event' : 'task', dueDate: key });
+	}
+
+	/** «+ Evento»: hoy a la siguiente hora (o el primer día de lo que se está viendo). */
+	function addEvent() {
+		const day = today >= rangeStart && today <= rangeEnd ? today : rangeStart;
+		ctl.create({ kind: 'event', ...newEventWhen(day) });
+	}
+
+	function sub(task: Task, p: Placement | null) {
+		const parts: string[] = [];
+		if (p && p.startMin !== null) parts.push(formatTimes(p));
+		else if (p && p.start !== p.end) parts.push(formatPlacement(p));
+		if (global) parts.push(store.project(task.projectId)?.name || (task.projectId ? 'Sin título' : 'Personal'));
+		const parent = store.task(task.parentId);
+		if (parent) parts.push(label(parent));
+		return parts.join(' · ');
+	}
+</script>
+
+{#snippet chip(task: Task, p: Placement | null, draggable: boolean)}
+	{@const detail = sub(task, p)}
+	<div
+		class="chip {task.kind === 'event' ? 'event' : store.statusOf(task)}"
+		class:draggable
+		role="button"
+		tabindex="0"
+		title={label(task)}
+		data-kind={task.kind}
+		onpointerdown={(event) => draggable && ctl.startMove(event, task, 'undated')}
+		onclick={() => !ctl.clickBlocked && open(task)}
+		onkeydown={(event) => {
+			if (event.key === 'Enter' || event.key === ' ') {
+				event.preventDefault();
+				open(task);
+			}
+		}}
+	>
+		{#if task.kind === 'event'}
+			<span class="kind-icon"><Icon name="event" size={13} /></span>
+		{:else}
+			<span class="dot"></span>
+		{/if}
+		<span class="chip-text">
+			<span class="chip-title">{label(task)}</span>
+			{#if detail}<span class="chip-sub">{detail}</span>{/if}
+		</span>
+	</div>
+{/snippet}
+
+<div class="layout" data-cursor={ctl.mode}>
+	<div class="calendar">
+		<header class="cal-head">
+			<div class="title-group">
+				<h3 class="month">{title}</h3>
+				<span class="month-count">{inRange} {mode === 'month' ? 'con fecha este mes' : 'esta semana'}</span>
+			</div>
+			<div class="nav">
+				<button type="button" class="icon-btn" aria-label={mode === 'month' ? 'Mes anterior' : 'Semana anterior'} onclick={() => shift(-1)}>
+					<Icon name="chevronLeft" size={16} />
+				</button>
+				<button type="button" class="ghost-btn" onclick={() => (cursor = today)}>Hoy</button>
+				<button type="button" class="icon-btn" aria-label={mode === 'month' ? 'Mes siguiente' : 'Semana siguiente'} onclick={() => shift(1)}>
+					<Icon name="chevron" size={16} />
+				</button>
+			</div>
+			<div class="segmented" role="group" aria-label="Vista del calendario">
+				<button type="button" aria-pressed={mode === 'month'} onclick={() => ui.setCalendarMode('month')}>Mes</button>
+				<button type="button" aria-pressed={mode === 'week'} onclick={() => ui.setCalendarMode('week')}>Semana</button>
+			</div>
+			<button type="button" class="new-event" onclick={addEvent}>
+				<Icon name="plus" size={14} /> Evento
+			</button>
+		</header>
+		<p class="tips">
+			{#if mode === 'month'}
+				Arrastra sobre varios días para crear · arrastra una barra para moverla · estira sus bordes para cambiar
+				inicio o fin
+			{:else}
+				Arrastra en un horario vacío para crear un evento (o haz clic: 1 hora) · arrastra un bloque para moverlo ·
+				estira su borde inferior para cambiar la hora de fin
+			{/if}
+		</p>
+
+		<div class="grids">
+			{#if mode === 'month'}
+				<div class="month-grid">
+					<div class="weekdays">
+						{#each WEEKDAYS as weekday (weekday)}
+							<div>{weekday}</div>
+						{/each}
+					</div>
+					{#each weeks as week (week[0].key)}
+						<WeekRow {ctl} days={week} {entries} keepTime showHeads {today} {nowMin} {global} onAdd={addOn} onOpen={open} />
+					{/each}
+				</div>
+			{:else}
+				<WeekGrid {ctl} days={weeks[0]} {entries} {today} {nowMin} {global} onOpen={open} />
+			{/if}
+		</div>
+
+		<!-- En pantallas angostas se muestra como agenda -->
+		<div class="agenda">
+			{#each agenda as entry (entry.day.key)}
+				<section class="agenda-day" class:today={entry.day.key === today}>
+					<h4>{formatLong(entry.day.key)}</h4>
+					{#each entry.items as span (span.item.task.id)}
+						{@render chip(span.item.task, span.item.p, false)}
+					{/each}
+				</section>
+			{:else}
+				<p class="agenda-empty">
+					No hay tareas ni eventos con fecha {mode === 'month' ? 'en este mes' : 'en esta semana'}.
+				</p>
+			{/each}
+		</div>
+	</div>
+
+	<aside class="undated" class:over={ctl.overUndated} aria-label="Sin fecha" {@attach ctl.zone({ kind: 'undated' })}>
+		<h4>Sin fecha <span class="count">{undated.length}</span></h4>
+		<p class="hint">Arrastra a un día{mode === 'week' ? ' o a una hora' : ''} para darle fecha. Suelta aquí una barra para quitarle las fechas.</p>
+		<div class="chips">
+			{#each undated as task (task.id)}
+				{@render chip(task, null, true)}
+			{:else}
+				<p class="none">Todo lo pendiente tiene fecha.</p>
+			{/each}
+		</div>
+	</aside>
+</div>
+
+<style>
+	.layout {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 240px;
+		gap: 20px;
+		align-items: start;
+	}
+
+	.layout[data-cursor] {
+		user-select: none;
+	}
+
+	.layout[data-cursor='moving'],
+	.layout[data-cursor='moving'] :global(*) {
+		cursor: grabbing !important;
+	}
+
+	.layout[data-cursor='resizing-x'],
+	.layout[data-cursor='resizing-x'] :global(*) {
+		cursor: ew-resize !important;
+	}
+
+	.layout[data-cursor='resizing-y'],
+	.layout[data-cursor='resizing-y'] :global(*) {
+		cursor: ns-resize !important;
+	}
+
+	.cal-head {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px 12px;
+	}
+
+	.title-group {
+		display: flex;
+		align-items: baseline;
+		gap: 12px;
+		margin-right: auto;
+	}
+
+	.month {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 600;
+	}
+
+	.month::first-letter {
+		text-transform: uppercase;
+	}
+
+	.month-count {
+		font-size: 12px;
+		color: var(--text-faint);
+	}
+
+	.nav {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+
+	.new-event {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 28px;
+		padding: 0 10px;
+		border: 1px solid var(--border-strong);
+		border-radius: 6px;
+		background: var(--bg-elevated);
+		font-size: 13px;
+		font-weight: 500;
+	}
+
+	.new-event:hover {
+		background: var(--bg-hover);
+	}
+
+	.tips {
+		margin: 4px 0 10px;
+		font-size: 12px;
+		color: var(--text-faint);
+	}
+
+	.month-grid {
+		border-top: 1px solid var(--border);
+		border-left: 1px solid var(--border);
+	}
+
+	.weekdays {
+		display: grid;
+		grid-template-columns: repeat(7, minmax(0, 1fr));
+	}
+
+	.weekdays > div {
+		padding: 6px 8px;
+		border-right: 1px solid var(--border);
+		border-bottom: 1px solid var(--border);
+		font-size: 12px;
+		color: var(--text-muted);
+		text-align: right;
+	}
+
+	/* ── chips («Sin fecha» y agenda) ── */
+	.chips {
+		display: grid;
+		gap: 4px;
+		min-width: 0;
+	}
+
+	.chip {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		padding: 5px 8px;
+		border-radius: 5px;
+		background: var(--bg-elevated);
+		box-shadow:
+			0 0 0 1px var(--border),
+			0 1px 2px rgba(15, 15, 15, 0.05);
+		font-size: 12px;
+		line-height: 1.35;
+		cursor: pointer;
+	}
+
+	.chip.draggable {
+		cursor: grab;
+		touch-action: none;
+	}
+
+	.chip:hover {
+		box-shadow:
+			0 0 0 1px var(--border-strong),
+			0 1px 3px rgba(15, 15, 15, 0.08);
+	}
+
+	.dot {
+		flex: none;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--status-pending-dot);
+	}
+
+	.in_progress .dot {
+		background: var(--status-progress-dot);
+	}
+
+	.done .dot {
+		background: var(--status-done-dot);
+	}
+
+	.kind-icon {
+		display: grid;
+		flex: none;
+		color: var(--event-dot);
+	}
+
+	.chip-text {
+		display: grid;
+		min-width: 0;
+	}
+
+	.chip-title,
+	.chip-sub {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.chip.done .chip-title {
+		color: var(--text-faint);
+		text-decoration: line-through;
+	}
+
+	.chip-sub {
+		font-size: 11px;
+		color: var(--text-faint);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.undated {
+		position: sticky;
+		top: 16px;
+		display: grid;
+		gap: 8px;
+		padding: 12px;
+		border-radius: 10px;
+		background: var(--bg-subtle);
+		outline: 2px dashed transparent;
+		outline-offset: -2px;
+		transition:
+			background 0.12s,
+			outline-color 0.12s;
+	}
+
+	.undated.over {
+		background: var(--accent-soft);
+		outline-color: var(--accent);
+	}
+
+	.undated h4 {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0;
+		font-size: 13px;
+		font-weight: 600;
+	}
+
+	.count {
+		font-weight: 400;
+		color: var(--text-faint);
+	}
+
+	.hint,
+	.none {
+		margin: 0;
+		font-size: 12px;
+		color: var(--text-faint);
+	}
+
+	.agenda {
+		display: none;
+	}
+
+	.agenda-day {
+		display: grid;
+		gap: 4px;
+		padding: 10px 0;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.agenda-day h4 {
+		margin: 0 0 2px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+
+	.agenda-day h4::first-letter {
+		text-transform: uppercase;
+	}
+
+	.agenda-day.today h4 {
+		color: var(--danger);
+	}
+
+	.agenda-empty {
+		color: var(--text-faint);
+	}
+
+	.agenda .chip {
+		padding: 7px 10px;
+		font-size: 13px;
+	}
+
+	@media (max-width: 1100px) {
+		.layout {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.undated {
+			position: static;
+		}
+	}
+
+	@media (max-width: 720px) {
+		.grids,
+		.tips,
+		.month-count {
+			display: none;
+		}
+
+		.agenda {
+			display: block;
+		}
+	}
+</style>

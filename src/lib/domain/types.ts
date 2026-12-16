@@ -1,0 +1,105 @@
+/**
+ * Modelo de datos.
+ *
+ * Cada interfaz corresponde 1:1 con una tabla que más adelante vivirá en SQL
+ * (y con un DTO en la API de C#). Los IDs son GUID (`crypto.randomUUID()`),
+ * que mapean directo a `UNIQUEIDENTIFIER` en SQL Server.
+ * Las fechas se guardan como texto ISO 8601 (`DATETIME2` en SQL).
+ */
+
+export type ID = string;
+
+export interface User {
+	id: ID;
+	name: string;
+	email: string | null;
+	createdAt: string;
+}
+
+export interface Project {
+	id: ID;
+	name: string;
+	description: string;
+	ownerId: ID;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export const TAG_COLORS = [
+	'gray',
+	'brown',
+	'orange',
+	'yellow',
+	'green',
+	'blue',
+	'purple',
+	'pink',
+	'red'
+] as const;
+
+export type TagColor = (typeof TAG_COLORS)[number];
+
+/** Etiquetas globales (se comparten entre proyectos), como las opciones de un multi-select de Notion. */
+export interface Tag {
+	id: ID;
+	name: string;
+	color: TagColor;
+	createdAt: string;
+}
+
+export type TaskStatus = 'pending' | 'in_progress' | 'done';
+
+export const TASK_STATUSES: readonly TaskStatus[] = ['pending', 'in_progress', 'done'];
+
+export const STATUS_LABEL: Record<TaskStatus, string> = {
+	pending: 'Pendiente',
+	in_progress: 'En progreso',
+	done: 'Completada'
+};
+
+/**
+ * Tipo de elemento:
+ *  - `task`: trabajo con estado; suma al avance del proyecto.
+ *  - `event`: junta o evento externo; solo ocupa tiempo en el calendario
+ *    (no tiene estado ni subtareas y no cuenta para el porcentaje).
+ */
+export type ItemKind = 'task' | 'event';
+
+export const KIND_LABEL: Record<ItemKind, string> = { task: 'Tarea', event: 'Evento' };
+
+/**
+ * Tareas, subtareas y eventos viven en la misma tabla: una subtarea es una tarea con `parentId`.
+ * En SQL: `Tasks(ParentId NULL FK -> Tasks.Id)`.
+ *
+ * `tagIds` es una lista aquí (índice multiEntry en IndexedDB); en SQL será la
+ * tabla puente `TaskTags(TaskId, TagId)`.
+ */
+export interface Task {
+	id: ID;
+	/** `null` = personal: no pertenece a ningún proyecto (p. ej. una junta externa). */
+	projectId: ID | null;
+	parentId: ID | null;
+	kind: ItemKind;
+	title: string;
+	description: string;
+	/**
+	 * Para una tarea SIN subtareas lo define el usuario.
+	 * Para una tarea CON subtareas se calcula a partir de ellas y se guarda sincronizado.
+	 */
+	status: TaskStatus;
+	tagIds: ID[];
+	assigneeId: ID | null;
+	/** Fecha de inicio `YYYY-MM-DD` (opcional; con `dueDate` forma un rango de varios días). */
+	startDate: string | null;
+	/** Fecha de fin / fecha límite `YYYY-MM-DD`. */
+	dueDate: string | null;
+	/** Hora de inicio `HH:MM` (en el día de inicio). `null` = todo el día. */
+	startTime: string | null;
+	/** Hora de fin `HH:MM` (en el día de fin). */
+	endTime: string | null;
+	sortOrder: number;
+	createdById: ID;
+	createdAt: string;
+	updatedAt: string;
+	completedAt: string | null;
+}
