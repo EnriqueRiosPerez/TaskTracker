@@ -6,6 +6,7 @@
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import AssigneePicker from './AssigneePicker.svelte';
+	import ClosedAt from './ClosedAt.svelte';
 	import Checkbox from './Checkbox.svelte';
 	import DateRange from './DateRange.svelte';
 	import EditableText from './EditableText.svelte';
@@ -204,6 +205,12 @@
 						<dt><Icon name="calendar" size={15} /> {isEvent ? 'Cuándo' : 'Fechas'}</dt>
 						<dd><DateRange {task} placeholder="Vacío" /></dd>
 					</div>
+					{#if !isEvent && store.statusOf(task) === 'done' && task.completedAt}
+						<div class="prop">
+							<dt><Icon name="check" size={15} /> Cerrada</dt>
+							<dd><ClosedAt {task} /></dd>
+						</div>
+					{/if}
 					{#if !task.parentId}
 						<div class="prop">
 							<dt><Icon name="folder" size={15} /> Proyecto</dt>
@@ -315,7 +322,6 @@
 				<p class="meta">
 					Creada {formatDate(task.createdAt)} por {store.user(task.createdById)?.name ?? '—'}
 					· Actualizada {formatDate(task.updatedAt)}
-					{#if task.completedAt && !isEvent}· Completada {formatDate(task.completedAt)}{/if}
 				</p>
 			</div>
 		{/key}

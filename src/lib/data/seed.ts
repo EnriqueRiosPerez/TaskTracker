@@ -50,7 +50,8 @@ export async function seedWorkspace(repo: DataRepository): Promise<void> {
 		createdById: user.id,
 		createdAt: ts,
 		updatedAt: ts,
-		completedAt: null
+		completedAt: null,
+		completedAtEdited: false
 	};
 
 	const task: Task = {

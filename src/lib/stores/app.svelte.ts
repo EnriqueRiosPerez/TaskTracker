@@ -17,6 +17,7 @@ import {
 	taskProgress,
 	type Progress
 } from '#lib/domain/progress.ts';
+import { completedAtError, parentCompletedAt } from '#lib/domain/completion.ts';
 import {
 	DEFAULT_DURATION,
 	fromMinutes,
@@ -212,7 +213,8 @@ class AppStore {
 				kind: t.kind ?? 'task',
 				startDate: t.startDate ?? null,
 				startTime: t.startTime ?? null,
-				endTime: t.endTime ?? null
+				endTime: t.endTime ?? null,
+				completedAtEdited: t.completedAtEdited ?? false
 			}));
 			this.tags = data.tags;
 			for (const [taskId, count] of Object.entries(data.imageCounts ?? {})) this.imageCounts.set(taskId, count);
@@ -454,7 +456,8 @@ class AppStore {
 			createdById: this.currentUserId!,
 			createdAt: ts,
 			updatedAt: ts,
-			completedAt: status === 'done' ? ts : null
+			completedAt: status === 'done' ? ts : null,
+			completedAtEdited: false
 		};
 		this.tasks.push(task);
 		// Una subtarea nueva (pendiente) cambia el estado del padre.
@@ -573,15 +576,20 @@ class AppStore {
 		return (this.#children.get(id) ?? []).flatMap((c) => [c.id, ...this.#descendantIds(c.id)]);
 	}
 
+	/** Cambiar de estado registra (o borra) la fecha de cierre automática. */
 	#applyStatus(task: Task, status: TaskStatus) {
+		const closing = status === 'done' && task.status !== 'done';
 		task.status = status;
-		task.completedAt = status === 'done' ? (task.completedAt ?? now()) : null;
+		if (status !== 'done') task.completedAt = null;
+		else if (closing || !task.completedAt) task.completedAt = now();
+		if (closing || status !== 'done') task.completedAtEdited = false;
 		task.updatedAt = now();
 	}
 
 	/**
-	 * Recalcula y guarda el estado de los padres a partir de sus subtareas.
-	 * Esto es justo lo que Notion no hace: cerrar subtareas cierra la tarea principal.
+	 * Recalcula y guarda el estado de los padres a partir de sus subtareas, y su fecha de cierre
+	 * (la de su última subtarea cerrada). Esto es justo lo que Notion no hace: cerrar subtareas
+	 * cierra la tarea principal.
 	 */
 	#syncAncestors(startId: ID | null): Task[] {
 		const changed: Task[] = [];
@@ -590,13 +598,42 @@ class AppStore {
 			const task = this.task(id);
 			if (!task) break;
 			const status = effectiveStatus(task, this.#children);
-			if (status !== task.status) {
-				this.#applyStatus(task, status);
+			const completedAt =
+				status === 'done'
+					? (parentCompletedAt(leafUnits(task, this.#children)) ?? task.completedAt ?? now())
+					: null;
+			if (status !== task.status || completedAt !== task.completedAt) {
+				task.status = status;
+				task.completedAt = completedAt;
+				task.completedAtEdited = false;
+				task.updatedAt = now();
 				changed.push($state.snapshot(task));
 			}
 			id = task.parentId;
 		}
 		return changed;
+	}
+
+	/** ¿Se puede corregir a mano su fecha de cierre? Solo tareas completadas sin subtareas. */
+	canEditCompletedAt(task: Task): boolean {
+		return task.kind === 'task' && task.status === 'done' && !this.hasSubtasks(task);
+	}
+
+	/**
+	 * Corrige la fecha de cierre (p. ej. la terminaste antes de marcarla) y recalcula la del padre.
+	 * Devuelve un mensaje si no se puede; `null` si se guardó.
+	 */
+	async setCompletedAt(id: ID, iso: string): Promise<string | null> {
+		const task = this.task(id);
+		if (!task || !this.canEditCompletedAt(task)) return 'Solo se corrige en tareas completadas sin subtareas.';
+		const error = completedAtError(iso, task);
+		if (error) return error;
+		task.completedAt = new Date(iso).toISOString();
+		task.completedAtEdited = true;
+		task.updatedAt = now();
+		const changed = this.#syncAncestors(task.parentId);
+		await this.#persist(() => this.#repo.saveTasks([$state.snapshot(task), ...changed]));
+		return null;
 	}
 
 	// ──────────────────────────── imágenes ───────────────────────────

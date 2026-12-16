@@ -34,6 +34,14 @@ Los **eventos** (juntas, eventos externos) no cuentan: no tienen estado ni subta
 
 El **estado de la tarea padre es automático**: todas las subtareas cerradas → *Completada*; alguna iniciada → *En progreso*; ninguna → *Pendiente*. Marcar el checkbox de una tarea padre completa (o reabre) todas sus subtareas.
 
+## Fecha de cierre
+
+- Al pasar a **Completada** se guarda sola la fecha y hora (`completedAt`); reabrir la borra.
+- En una tarea **sin subtareas** se puede **corregir** en el panel (campo *Cerrada*), p. ej. si la terminaste antes de marcarla. Queda marcada como **editada**. No puede ser en el futuro ni antes de la fecha de inicio (sí antes de crearla: registrar algo ya hecho).
+- En una tarea **con subtareas** no se edita (AUTO): es la de su **última subtarea cerrada**, y se recalcula si corriges una.
+- La tabla (columna *Cerrada*) y el Kanban muestran cuándo se cerró, **si fue a tiempo o cuánto tarde** contra la fecha límite (con hora de fin, a esa hora; sin hora, al final del día) y **cuánto tardó** desde la fecha de inicio o, si no tiene, desde que se creó.
+- Reglas en `src/lib/domain/completion.ts` (pruebas en `tests/completion.test.ts`).
+
 ## Áreas de trabajo
 
 Como los *Spaces* de ClickUp: **Área → Proyecto → Tarea → Subtarea**.
@@ -97,6 +105,7 @@ La lógica está aislada en funciones puras para portarla tal cual a C#: avance 
 src/lib/domain/types.ts        Entidades (= tablas SQL / DTOs de C#)
 src/lib/domain/progress.ts     Cálculo de avance (tarea, proyecto, área) y estado automático
 src/lib/domain/schedule.ts     Fechas y horas: reglas, mover, formato
+src/lib/domain/completion.ts   Fecha de cierre: la del padre, corregirla, tardó, a tiempo/tarde
 src/lib/domain/images.ts       Imágenes: cuándo reducir/convertir, base64, límites
 src/lib/utils/imageFile.ts     Archivo → base64 (canvas) y base64 → Blob para mostrar
 src/lib/data/repository.ts     Contrato de persistencia (DataRepository)
@@ -124,7 +133,7 @@ Projects  (Id, AreaId → Areas NULL, Name, Description, OwnerId → Users, Crea
 Tags      (Id, Name, Color, CreatedAt)
 Tasks     (Id, ProjectId → Projects NULL, ParentId → Tasks NULL, Kind ('task' | 'event'), Title, Description, Status,
            AssigneeId → Users NULL, StartDate DATE NULL, DueDate DATE NULL, StartTime TIME NULL, EndTime TIME NULL,
-           SortOrder, CreatedById, CreatedAt, UpdatedAt, CompletedAt NULL)
+           SortOrder, CreatedById, CreatedAt, UpdatedAt, CompletedAt NULL, CompletedAtEdited BIT)
 TaskTags  (TaskId → Tasks, TagId → Tags)   -- en IndexedDB es el arreglo Task.tagIds
 TaskImages(Id, TaskId → Tasks ON DELETE CASCADE, FileName, ContentType, SizeBytes, Width, Height,
            DataBase64 NVARCHAR(MAX), CreatedById → Users, CreatedAt)

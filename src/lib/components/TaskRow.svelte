@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { elapsedMinutes, formatClosed, formatElapsed, timeliness } from '#lib/domain/completion.ts';
 	import type { Task } from '#lib/domain/types.ts';
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
@@ -31,6 +32,37 @@
 	let progress = $derived(store.progressOfTask(task));
 	let subtaskCount = $derived(store.subtasks(task.id).length);
 	let imageCount = $derived(store.imageCount(task.id));
+
+	/** Cierre: fecha, lo que tardó y si fue a tiempo (solo completadas). */
+	let closed = $derived.by(() => {
+		if (isEvent || status !== 'done' || !task.completedAt) return null;
+		const elapsed = elapsedMinutes(task);
+		const onTime = timeliness(task);
+		const when = formatClosed(task.completedAt);
+		// Primero si fue a tiempo (lo más importante), luego lo que tardó.
+		const meta = [
+			onTime?.kind === 'on_time' && 'a tiempo',
+			onTime?.kind === 'late' && `${onTime.by} tarde`,
+			elapsed !== null && `tardó ${formatElapsed(elapsed)}`
+		]
+			.filter(Boolean)
+			.join(' · ');
+		return {
+			when,
+			meta,
+			late: onTime?.kind === 'late',
+			edited: task.completedAtEdited,
+			title: [
+				`Cerrada ${when}${task.completedAtEdited ? ' (corregida a mano)' : ''}`,
+				elapsed !== null && `tardó ${formatElapsed(elapsed)}`,
+				onTime?.kind === 'on_time' && 'a tiempo',
+				onTime?.kind === 'late' && `${onTime.by} tarde`,
+				isParent ? 'fecha de su última subtarea' : 'clic para corregir'
+			]
+				.filter(Boolean)
+				.join(' · ')
+		};
+	});
 
 	function remove() {
 		const message = isEvent
@@ -132,6 +164,17 @@
 	</div>
 	<div class="cell" role="cell"><AssigneePicker {task} /></div>
 	<div class="cell" role="cell"><DateRange {task} /></div>
+	<div class="cell" role="cell">
+		{#if closed}
+			<button type="button" class="closed" title={closed.title} onclick={() => (ui.openTaskId = task.id)}>
+				<span class="closed-when">
+					{closed.when}
+					{#if closed.edited}<span class="edited" aria-label="corregida a mano">editada</span>{/if}
+				</span>
+				{#if closed.meta}<span class="closed-meta" class:late={closed.late}>{closed.meta}</span>{/if}
+			</button>
+		{/if}
+	</div>
 	<div class="cell actions" role="cell">
 		<button type="button" class="icon-btn danger" aria-label={isEvent ? 'Eliminar evento' : 'Eliminar tarea'} title="Eliminar" onclick={remove}>
 			<Icon name="trash" size={14} />
@@ -245,6 +288,54 @@
 	.unit {
 		font-size: 12px;
 		color: var(--text-faint);
+	}
+
+	.closed {
+		display: grid;
+		justify-items: start;
+		width: 100%;
+		min-width: 0;
+		padding: 2px 6px;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		text-align: left;
+		line-height: 1.3;
+	}
+
+	.closed:hover {
+		background: var(--bg-hover);
+	}
+
+	.closed-when {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-muted);
+		white-space: nowrap;
+	}
+
+	.edited {
+		padding: 0 3px;
+		border-radius: 3px;
+		background: var(--tag-yellow-bg);
+		color: var(--tag-yellow-fg);
+		font-size: 10px;
+	}
+
+	.closed-meta {
+		max-width: 100%;
+		overflow: hidden;
+		font-size: 11px;
+		color: var(--text-faint);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.closed-meta.late {
+		color: var(--danger);
 	}
 
 	.kind-icon {

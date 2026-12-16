@@ -118,7 +118,13 @@ export interface Task {
 	createdById: ID;
 	createdAt: string;
 	updatedAt: string;
+	/**
+	 * Cuándo se cerró. Se pone sola al pasar a «Completada» y se borra al reabrir.
+	 * En una tarea con subtareas es la de su última subtarea cerrada. Ver `domain/completion.ts`.
+	 */
 	completedAt: string | null;
+	/** `true` si la fecha de cierre se corrigió a mano (solo tareas sin subtareas). */
+	completedAtEdited: boolean;
 }
 
 /**

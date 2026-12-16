@@ -3,6 +3,7 @@
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { formatWhen } from '#lib/domain/schedule.ts';
+	import { formatClosed, timeliness } from '#lib/domain/completion.ts';
 	import Icon from './Icon.svelte';
 	import { todayKey } from '#lib/utils/dates.ts';
 	import Avatar from './Avatar.svelte';
@@ -43,6 +44,9 @@
 	let when = $derived(formatWhen(task));
 	let overdue = $derived(!!task.dueDate && task.dueDate < todayKey() && status !== 'done');
 	let imageCount = $derived(store.imageCount(task.id));
+	/** Las completadas muestran cuándo se cerraron (y si fue tarde) en vez de la fecha límite. */
+	let closedAt = $derived(status === 'done' && task.completedAt ? formatClosed(task.completedAt) : null);
+	let late = $derived(status === 'done' ? timeliness(task) : null);
 
 	function open() {
 		ui.openTaskId = task.id;
@@ -115,7 +119,7 @@
 		</ul>
 	{/if}
 
-	{#if assignee || when || imageCount}
+	{#if assignee || when || imageCount || closedAt}
 		<footer>
 			{#if assignee}
 				<span class="assignee"><Avatar name={assignee.name} size={18} />{assignee.name}</span>
@@ -125,7 +129,15 @@
 					<Icon name="image" size={13} />{imageCount}
 				</span>
 			{/if}
-			{#if when}
+			{#if closedAt}
+				<span
+					class="due closed"
+					class:overdue={late?.kind === 'late'}
+					title={late?.kind === 'late' ? `Cerrada ${late.by} tarde` : late?.kind === 'on_time' ? 'Cerrada a tiempo' : 'Cerrada'}
+				>
+					{`✓ ${closedAt}${late?.kind === 'late' ? ` · ${late.by} tarde` : ''}`}
+				</span>
+			{:else if when}
 				<span class="due" class:overdue>{when}</span>
 			{/if}
 		</footer>

@@ -43,6 +43,7 @@
 			<span role="columnheader">Avance</span>
 			<span role="columnheader">Asignado</span>
 			<span role="columnheader">Fechas</span>
+			<span role="columnheader">Cerrada</span>
 			<span role="columnheader"><span class="sr-only">Acciones</span></span>
 		</div>
 
@@ -75,14 +76,14 @@
 
 <style>
 	.table-wrap {
-		--task-cols: minmax(260px, 1fr) 170px 144px 130px 150px 176px 36px;
+		--task-cols: minmax(260px, 1fr) 170px 144px 130px 150px 176px 176px 36px;
 		overflow-x: auto;
 		margin: 0 -8px;
 		padding: 0 8px;
 	}
 
 	.table {
-		min-width: 1066px;
+		min-width: 1242px;
 	}
 
 	.row {
