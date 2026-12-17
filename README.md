@@ -57,16 +57,24 @@ Como los *Spaces* de ClickUp: **Área → Proyecto → Tarea → Subtarea**.
 - Inicio agrupa los proyectos por área; «Mis pendientes» y el Calendario general se pueden filtrar por área.
 - Lo personal (sin proyecto) no pertenece a ninguna área.
 
-## Imágenes
+## Notas (estilo Notion)
 
-Toda tarea, subtarea o evento puede tener imágenes (sección **Imágenes** del panel de detalle).
+Áreas, proyectos, tareas, subtareas y eventos tienen **Notas**: un documento de bloques como en Notion. En el panel de detalle va después de las subtareas (reemplaza a *Descripción* e *Imágenes*); en proyectos y áreas es la pestaña **Notas**.
 
-- Se agregan con **Agregar**, **arrastrando** archivos a cualquier parte del panel o **pegando** con <kbd>Ctrl</kbd>+<kbd>V</kbd> (capturas de pantalla).
-- Se guardan en **base64 sin el prefijo `data:`** (`TaskImage.data`) con su tipo, peso y medidas aparte: listo para JSON y para la API.
+- Escribe **`/`** para insertar bloques: texto, títulos 1–3, viñetas, lista numerada, **lista de verificación** (pendientes sueltos: *no* cuentan para el avance; para eso están las subtareas), **destacado** 💡 (p. ej. «Cómo se resolvió»), cita, código, separador e **imagen**. Se filtra escribiendo: `/h2`, `/lista`, `/img`…
+- Atajos de Markdown: `# `, `## `, `### `, `- `, `1. `, `[] `, `> `, ` ``` ` (seguido de espacio) y `---`.
+- Al seleccionar texto aparece el menú de formato: negrita, cursiva, subrayado, tachado, código y enlace.
+- **Imágenes como bloques**: pégalas con <kbd>Ctrl</kbd>+<kbd>V</kbd> donde está el cursor, arrástralas al lugar exacto (o a cualquier parte del panel: van al final) o usa `/imagen`. Se pueden mover arrastrando, ver en grande (doble clic) o quitar; <kbd>Ctrl</kbd>+<kbd>Z</kbd> las devuelve.
+- Se guarda solo mientras escribes. <kbd>Esc</kbd> sale de las notas; otro <kbd>Esc</kbd> cierra el panel.
+- El documento es el **JSON del editor** (TipTap/ProseMirror) y se lee al abrir (no al iniciar). En las tareas su texto plano se copia a `Task.description`. Reglas en `src/lib/domain/notes.ts`.
+- Lo que había antes (descripción y galería de imágenes) se pasa solo a las notas la primera vez que se abren.
+
+### Imágenes
+
+- Se guardan en **base64 sin el prefijo `data:`** (`NoteImage.data`) con su tipo, peso y medidas aparte, en su propia tabla: el documento solo guarda el id. Listo para JSON y para la API.
 - PNG/JPG/WebP chicos (≤ 1.5 MB y ≤ 2560 px) se guardan tal cual; los más grandes se reducen a 2560 px por lado y pasan a **WebP**. Los GIF se guardan sin cambios (animación). Máximo **5 MB** por imagen ya procesada. Reglas en `src/lib/domain/images.ts`.
-- Clic en una miniatura abre el visor (← → para navegar, Esc para cerrar); también se pueden descargar y eliminar.
-- La tabla y el Kanban muestran cuántas imágenes tiene cada tarea.
-- Viven en su propia tabla, no dentro de la tarea: al iniciar solo se **cuentan**; el contenido se lee al abrir la tarea. Borrar una tarea (o su proyecto) borra sus imágenes.
+- Al cerrar las notas se borran las imágenes que se quitaron del documento (antes no, para que *deshacer* funcione).
+- La tabla y el Kanban muestran cuántas imágenes tiene cada tarea; al iniciar solo se **cuentan**. Borrar una tarea, proyecto o área borra sus notas e imágenes.
 
 ## Tareas y eventos
 
@@ -79,7 +87,7 @@ Ambos se crean y editan con el mismo formulario (panel de detalle); arriba se el
 
 ## Vistas del proyecto
 
-Pestañas **Tabla · Kanban · Calendario** (la vista queda en la URL: `?vista=kanban`, `?vista=calendario`).
+Pestañas **Tabla · Kanban · Calendario · Notas** (la vista queda en la URL: `?vista=kanban`, `?vista=calendario`, `?vista=notas`).
 
 - **Kanban**: columnas Pendiente / En progreso / Completada con arrastrar y soltar.
   - *Tareas*: una tarjeta por tarea con sus subtareas como checklist; la tarjeta cambia de columna sola al cerrar subtareas. Soltar una tarea con subtareas en *Completada* las cierra todas; en *Pendiente* las reabre (pide confirmación). No se puede forzar *En progreso*: se calcula.
@@ -106,13 +114,16 @@ src/lib/domain/types.ts        Entidades (= tablas SQL / DTOs de C#)
 src/lib/domain/progress.ts     Cálculo de avance (tarea, proyecto, área) y estado automático
 src/lib/domain/schedule.ts     Fechas y horas: reglas, mover, formato
 src/lib/domain/completion.ts   Fecha de cierre: la del padre, corregirla, tardó, a tiempo/tarde
+src/lib/domain/notes.ts        Notas: documento de bloques, imágenes que contiene, texto plano
 src/lib/domain/images.ts       Imágenes: cuándo reducir/convertir, base64, límites
+src/lib/editor/                Bloques propios del editor (imagen, destacado) y el menú «/»
 src/lib/utils/imageFile.ts     Archivo → base64 (canvas) y base64 → Blob para mostrar
+src/lib/utils/noteImages.ts    Caché de imágenes ya convertidas a URL para mostrarlas
 src/lib/data/repository.ts     Contrato de persistencia (DataRepository)
 src/lib/data/indexeddb.ts      Implementación actual con IndexedDB
 src/lib/data/seed.ts           Usuario por defecto + proyecto demo
 src/lib/stores/app.svelte.ts   Estado reactivo; sincroniza el estado de los padres
-src/lib/components/            Tabla, panel de detalle, etiquetas, etc.
+src/lib/components/            Tabla, panel de detalle, editor de notas (NoteEditor), etiquetas, etc.
 src/lib/components/calendar/   Vistas Mes y Semana y el arrastre compartido
 src/routes/                    Inicio, /calendario, /area/[id] y /proyecto/[id]
 ```
@@ -135,7 +146,10 @@ Tasks     (Id, ProjectId → Projects NULL, ParentId → Tasks NULL, Kind ('task
            AssigneeId → Users NULL, StartDate DATE NULL, DueDate DATE NULL, StartTime TIME NULL, EndTime TIME NULL,
            SortOrder, CreatedById, CreatedAt, UpdatedAt, CompletedAt NULL, CompletedAtEdited BIT)
 TaskTags  (TaskId → Tasks, TagId → Tags)   -- en IndexedDB es el arreglo Task.tagIds
-TaskImages(Id, TaskId → Tasks ON DELETE CASCADE, FileName, ContentType, SizeBytes, Width, Height,
+Notes     (OwnerId PK, OwnerType ('area' | 'project' | 'task'), ContentJson NVARCHAR(MAX), PlainText NVARCHAR(MAX),
+           UpdatedById → Users, UpdatedAt)
+NoteImages(Id, OwnerType, OwnerId, FileName, ContentType, SizeBytes, Width, Height,
            DataBase64 NVARCHAR(MAX), CreatedById → Users, CreatedAt)
-          -- GET /api/workspace devuelve solo el conteo por tarea; GET /api/tasks/{id}/images trae el base64
+          -- se borran con su dueño (área, proyecto o tarea); GET /api/workspace devuelve solo el
+          -- conteo por dueño; GET /api/images/{id} trae el base64
 ```

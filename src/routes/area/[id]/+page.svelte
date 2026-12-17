@@ -7,6 +7,7 @@
 	import EditableText from '#lib/components/EditableText.svelte';
 	import Icon, { type IconName } from '#lib/components/Icon.svelte';
 	import KanbanBoard from '#lib/components/KanbanBoard.svelte';
+	import NoteEditor from '#lib/components/NoteEditor.svelte';
 	import Popover from '#lib/components/Popover.svelte';
 	import ProgressBar from '#lib/components/ProgressBar.svelte';
 	import ProjectCard from '#lib/components/ProjectCard.svelte';
@@ -15,10 +16,11 @@
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 
-	const VIEWS: { id: 'tabla' | 'kanban' | 'calendario'; label: string; icon: IconName }[] = [
+	const VIEWS: { id: 'tabla' | 'kanban' | 'calendario' | 'notas'; label: string; icon: IconName }[] = [
 		{ id: 'tabla', label: 'Tabla', icon: 'table' },
 		{ id: 'kanban', label: 'Kanban', icon: 'kanban' },
-		{ id: 'calendario', label: 'Calendario', icon: 'calendar' }
+		{ id: 'calendario', label: 'Calendario', icon: 'calendar' },
+		{ id: 'notas', label: 'Notas', icon: 'page' }
 	];
 
 	const COLOR_LABEL: Record<TagColor, string> = {
@@ -38,6 +40,9 @@
 	let progress = $derived(store.progressOfArea(area?.id ?? null));
 	let stats = $derived(area ? store.areaStats(area.id) : { projects: 0, completed: 0 });
 	let view = $derived(VIEWS.find((v) => v.id === page.url.searchParams.get('vista'))?.id ?? 'tabla');
+	/** Sin proyectos solo hay notas. */
+	let shownView = $derived(projects.length > 0 ? view : 'notas');
+	let tabs = $derived(projects.length > 0 ? VIEWS : VIEWS.filter((v) => v.id === 'notas'));
 	let colorOpen = $state(false);
 
 	function viewHref(areaId: ID, id: (typeof VIEWS)[number]['id']) {
@@ -163,26 +168,36 @@
 			</div>
 		</section>
 
-		{#if projects.length > 0}
-			<nav class="views" aria-label="Vistas">
-				{#each VIEWS as v (v.id)}
-					<a
-						class="view-tab"
-						class:active={view === v.id}
-						aria-current={view === v.id ? 'page' : undefined}
-						href={viewHref(current.id, v.id)}
-						data-sveltekit-replacestate
-						data-sveltekit-reset="false"
-					>
-						<Icon name={v.icon} size={15} />
-						{v.label}
-					</a>
-				{/each}
-			</nav>
+		<nav class="views" aria-label="Vistas">
+			{#each tabs as v (v.id)}
+				<a
+					class="view-tab"
+					class:active={shownView === v.id}
+					aria-current={shownView === v.id ? 'page' : undefined}
+					href={viewHref(current.id, v.id)}
+					data-sveltekit-replacestate
+					data-sveltekit-reset="false"
+				>
+					<Icon name={v.icon} size={15} />
+					{v.label}
+				</a>
+			{/each}
+		</nav>
 
-			{#if view === 'kanban'}
+		{#if shownView === 'notas'}
+			{#key current.id}
+				<div class="notes-view">
+					<NoteEditor
+						owner={{ type: 'area', id: current.id }}
+						label="Notas del área"
+						placeholder="Objetivos, acuerdos, referencias del área… Escribe / para insertar bloques"
+					/>
+				</div>
+			{/key}
+		{:else}
+			{#if shownView === 'kanban'}
 				<KanbanBoard areaId={current.id} />
-			{:else if view === 'calendario'}
+			{:else if shownView === 'calendario'}
 				<CalendarView areaId={current.id} />
 			{:else}
 				<div class="tables">
@@ -374,6 +389,12 @@
 		margin-bottom: 16px;
 		border-bottom: 1px solid var(--border);
 	}
+
+	.notes-view {
+		max-width: 760px;
+		padding: 8px 0 0;
+	}
+
 
 	.view-tab {
 		display: flex;

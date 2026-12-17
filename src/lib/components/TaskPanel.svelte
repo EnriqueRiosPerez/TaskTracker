@@ -11,7 +11,7 @@
 	import DateRange from './DateRange.svelte';
 	import EditableText from './EditableText.svelte';
 	import Icon from './Icon.svelte';
-	import ImageGallery from './ImageGallery.svelte';
+	import NoteEditor from './NoteEditor.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import StatusSelect from './StatusSelect.svelte';
 	import TagChip from './TagChip.svelte';
@@ -24,7 +24,7 @@
 	let subtasks = $derived(current ? store.subtasks(current.id) : []);
 	let progress = $derived(current ? store.progressOfTask(current) : null);
 	let newSubtask = $state('');
-	let gallery = $state<ImageGallery>();
+	let notes = $state<NoteEditor>();
 	/** Se están arrastrando archivos sobre el panel. */
 	let dropping = $state(false);
 
@@ -42,10 +42,11 @@
 	}
 
 	function onDrop(event: DragEvent) {
-		if (!hasFiles(event)) return;
-		event.preventDefault();
 		dropping = false;
-		gallery?.addFiles([...(event.dataTransfer?.files ?? [])]);
+		// Si cayó dentro de las notas, el editor ya la insertó donde se soltó.
+		if (!hasFiles(event) || event.defaultPrevented) return;
+		event.preventDefault();
+		notes?.addFiles([...(event.dataTransfer?.files ?? [])]);
 	}
 
 	// Si la tarea abierta se elimina, se cierra el panel.
@@ -73,9 +74,9 @@
 	});
 
 	function onWindowKeyDown(event: KeyboardEvent) {
-		if (event.key !== 'Escape' || !ui.openTaskId) return;
-		// Dentro de un campo, el primer Escape solo sale del campo.
-		if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
+		if (event.key !== 'Escape' || !ui.openTaskId || event.defaultPrevented) return;
+		// Dentro de un campo (o de las notas), el primer Escape solo sale del campo.
+		if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
 		ui.closePanel();
 	}
 
@@ -117,7 +118,7 @@
 		{#if dropping}
 			<div class="drop-overlay" aria-hidden="true">
 				<Icon name="image" size={28} />
-				<span>Suelta para adjuntar las imágenes</span>
+				<span>Suelta para agregar las imágenes a las notas</span>
 			</div>
 		{/if}
 		<header class="panel-header">
@@ -267,20 +268,6 @@
 					{/if}
 				</dl>
 
-				<section class="block">
-					<h3><Icon name="text" size={14} /> {isEvent ? 'Notas' : 'Descripción'}</h3>
-					<EditableText
-						class="description"
-						multiline
-						value={task.description}
-						placeholder={isEvent ? 'Agenda, enlace de la llamada, lugar…' : 'Agrega notas, enlaces o criterios de aceptación…'}
-						label="Descripción"
-						onCommit={(description) => store.updateTask(task.id, { description })}
-					/>
-				</section>
-
-				<ImageGallery bind:this={gallery} {task} />
-
 				{#if !task.parentId && !isEvent}
 					<section class="block">
 						<h3>
@@ -318,6 +305,18 @@
 						</form>
 					</section>
 				{/if}
+
+				<section class="block notes-block" aria-label="Notas">
+					<h3><Icon name="page" size={14} /> Notas</h3>
+					<NoteEditor
+						bind:this={notes}
+						owner={{ type: 'task', id: task.id }}
+						label={isEvent ? 'Notas del evento' : 'Notas de la tarea'}
+						placeholder={isEvent
+							? 'Agenda, acuerdos, enlace de la llamada… Escribe / para insertar bloques'
+							: 'Qué hay que hacer, cómo se resolvió, capturas… Escribe / para insertar bloques'}
+					/>
+				</section>
 
 				<p class="meta">
 					Creada {formatDate(task.createdAt)} por {store.user(task.createdById)?.name ?? '—'}
@@ -513,11 +512,6 @@
 		font-weight: 400;
 		font-variant-numeric: tabular-nums;
 		color: var(--text-faint);
-	}
-
-	.block :global(.description) {
-		min-height: 24px;
-		line-height: 1.6;
 	}
 
 	.subtasks {

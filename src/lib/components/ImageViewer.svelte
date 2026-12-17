@@ -1,12 +1,6 @@
-<script lang="ts" module>
-	import type { TaskImage } from '#lib/domain/types.ts';
-
-	/** Imagen lista para mostrar: sin el base64 (ya convertido a `url` de objeto). */
-	export type ShownImage = Omit<TaskImage, 'data'> & { url: string };
-</script>
-
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { ShownImage } from '#lib/utils/noteImages.ts';
 	import { fade } from 'svelte/transition';
 	import { formatBytes } from '#lib/domain/images.ts';
 	import Icon from './Icon.svelte';

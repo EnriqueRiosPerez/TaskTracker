@@ -7,14 +7,16 @@
 	import EditableText from '#lib/components/EditableText.svelte';
 	import Icon, { type IconName } from '#lib/components/Icon.svelte';
 	import KanbanBoard from '#lib/components/KanbanBoard.svelte';
+	import NoteEditor from '#lib/components/NoteEditor.svelte';
 	import ProgressBar from '#lib/components/ProgressBar.svelte';
 	import TaskTable from '#lib/components/TaskTable.svelte';
 	import { store } from '#lib/stores/app.svelte.ts';
 
-	const VIEWS: { id: 'tabla' | 'kanban' | 'calendario'; label: string; icon: IconName }[] = [
+	const VIEWS: { id: 'tabla' | 'kanban' | 'calendario' | 'notas'; label: string; icon: IconName }[] = [
 		{ id: 'tabla', label: 'Tabla', icon: 'table' },
 		{ id: 'kanban', label: 'Kanban', icon: 'kanban' },
-		{ id: 'calendario', label: 'Calendario', icon: 'calendar' }
+		{ id: 'calendario', label: 'Calendario', icon: 'calendar' },
+		{ id: 'notas', label: 'Notas', icon: 'page' }
 	];
 
 	let project = $derived(store.project(page.params.id));
@@ -129,7 +131,17 @@
 			{/each}
 		</nav>
 
-		{#if view === 'kanban'}
+		{#if view === 'notas'}
+			{#key current.id}
+				<div class="notes-view">
+					<NoteEditor
+						owner={{ type: 'project', id: current.id }}
+						label="Notas del proyecto"
+						placeholder="Contexto, decisiones, enlaces, cómo se resolvió… Escribe / para insertar bloques"
+					/>
+				</div>
+			{/key}
+		{:else if view === 'kanban'}
 			<KanbanBoard projectId={current.id} />
 		{:else if view === 'calendario'}
 			<CalendarView projectId={current.id} />
@@ -279,6 +291,11 @@
 		gap: 4px;
 		margin-bottom: 16px;
 		border-bottom: 1px solid var(--border);
+	}
+
+	.notes-view {
+		max-width: 760px;
+		padding: 8px 0 0;
 	}
 
 	.view-tab {

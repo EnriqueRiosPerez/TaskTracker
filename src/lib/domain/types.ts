@@ -127,18 +127,58 @@ export interface Task {
 	completedAtEdited: boolean;
 }
 
+/** Lo que puede tener notas (y sus imágenes): un área, un proyecto o una tarea/subtarea/evento. */
+export type NoteOwnerType = 'area' | 'project' | 'task';
+
+export interface NoteOwner {
+	type: NoteOwnerType;
+	id: ID;
+}
+
+/** Un nodo del documento: el mismo JSON que usa el editor (ProseMirror/TipTap). */
+export interface NoteNode {
+	type: string;
+	attrs?: Record<string, unknown>;
+	content?: NoteNode[];
+	marks?: { type: string; attrs?: Record<string, unknown> }[];
+	text?: string;
+}
+
+export interface NoteDoc extends NoteNode {
+	type: 'doc';
+}
+
 /**
- * Imagen adjunta a una tarea, subtarea o evento.
+ * Notas estilo Notion de un área, proyecto o tarea: un documento de bloques (texto, títulos,
+ * listas, checklist, destacados, citas, código, separadores e imágenes).
+ *
+ * `content` es el JSON del editor. Las imágenes van solo por id (`NoteImage`), no en el JSON.
+ * `text` es el texto plano, para buscar; en las tareas también se copia a `Task.description`.
+ * Se carga al abrir (no al iniciar). En SQL: `Notes(OwnerId PK, OwnerType, ContentJson NVARCHAR(MAX),
+ * PlainText NVARCHAR(MAX), UpdatedById, UpdatedAt)`.
+ */
+export interface Note {
+	ownerId: ID;
+	ownerType: NoteOwnerType;
+	content: NoteDoc;
+	text: string;
+	updatedById: ID;
+	updatedAt: string;
+}
+
+/**
+ * Imagen de las notas de un área, proyecto o tarea (se muestra como un bloque dentro de ellas).
  *
  * El contenido va en base64 SIN el prefijo `data:` (ver `domain/images.ts`), listo para JSON.
- * Vive en su propia tabla y no dentro de `Task`: las tareas se cargan todas al iniciar y se
- * guardan en cada cambio, y no deben arrastrar megas de imagen. Al iniciar solo se cuentan.
- * En SQL: `TaskImages(Id, TaskId -> Tasks ON DELETE CASCADE, FileName, ContentType, SizeBytes,
- * Width, Height, DataBase64 NVARCHAR(MAX), CreatedById, CreatedAt)`.
+ * Vive en su propia tabla y no dentro de la nota ni de `Task`: estas se guardan en cada cambio y
+ * no deben arrastrar megas de imagen. Al iniciar solo se cuentan.
+ * En SQL: `NoteImages(Id, OwnerType, OwnerId, FileName, ContentType, SizeBytes, Width, Height,
+ * DataBase64 NVARCHAR(MAX), CreatedById, CreatedAt)`, borradas en cascada con su dueño.
  */
-export interface TaskImage {
+export interface NoteImage {
 	id: ID;
-	taskId: ID;
+	ownerType: NoteOwnerType;
+	ownerId: ID;
 	name: string;
 	/** `image/png`, `image/jpeg`, `image/webp` o `image/gif`. */
 	mimeType: string;

@@ -1,11 +1,14 @@
-import type { Area, ID, Project, Tag, Task, TaskImage, User } from '#lib/domain/types.ts';
+import type { Area, ID, Note, NoteImage, Project, Tag, Task, User } from '#lib/domain/types.ts';
 import type { DataRepository, Snapshot } from './repository.ts';
 
 const DB_NAME = 'tasktracker';
-/** v2: áreas de trabajo (`areas` + índice `projects.areaId`). v3: imágenes de las tareas (`images`). */
-const DB_VERSION = 3;
+/**
+ * v2: áreas de trabajo (`areas` + índice `projects.areaId`). v3: imágenes de las tareas (`images`).
+ * v4: notas estilo Notion (`notes`); las imágenes pasan de `taskId` a `ownerId` (también de proyectos y áreas).
+ */
+const DB_VERSION = 4;
 
-type StoreName = 'users' | 'areas' | 'projects' | 'tasks' | 'tags' | 'images' | 'settings';
+type StoreName = 'users' | 'areas' | 'projects' | 'tasks' | 'tags' | 'notes' | 'images' | 'settings';
 
 /**
  * Esquema IndexedDB (equivalente a las tablas SQL futuras):
@@ -14,7 +17,8 @@ type StoreName = 'users' | 'areas' | 'projects' | 'tasks' | 'tags' | 'images' | 
  *   projects  (id)  idx: ownerId, areaId
  *   tasks     (id)  idx: projectId, parentId, assigneeId, tagIds[multiEntry]
  *   tags      (id)  idx: name
- *   images    (id)  idx: taskId — contenido en base64; no se carga al iniciar (solo se cuenta)
+ *   notes     (ownerId) — JSON del editor; se lee al abrir las notas
+ *   images    (id)  idx: ownerId — contenido en base64; no se carga al iniciar (solo se cuenta)
  *   settings  (key) — preferencias locales (usuario actual, etc.)
  *
  * Cada paso revisa si ya existe, así sirve igual para una base nueva que para subir de versión.
@@ -47,34 +51,52 @@ function upgrade(db: IDBDatabase, tx: IDBTransaction) {
 		const tags = db.createObjectStore('tags', { keyPath: 'id' });
 		tags.createIndex('name', 'name');
 	}
+	if (!db.objectStoreNames.contains('notes')) {
+		db.createObjectStore('notes', { keyPath: 'ownerId' });
+	}
 	if (!db.objectStoreNames.contains('images')) {
-		db.createObjectStore('images', { keyPath: 'id' }).createIndex('taskId', 'taskId');
+		db.createObjectStore('images', { keyPath: 'id' }).createIndex('ownerId', 'ownerId');
+	}
+	const images = tx.objectStore('images');
+	if (images.indexNames.contains('taskId')) {
+		// v3 → v4: `taskId` pasa a `ownerId` + `ownerType: 'task'`.
+		images.createIndex('ownerId', 'ownerId');
+		images.deleteIndex('taskId');
+		const req = images.openCursor();
+		req.onsuccess = () => {
+			const cursor = req.result;
+			if (!cursor) return;
+			const { taskId, ...image } = cursor.value as NoteImage & { taskId?: ID };
+			if (taskId) cursor.update({ ...image, ownerId: taskId, ownerType: 'task' });
+			cursor.continue();
+		};
 	}
 	if (!db.objectStoreNames.contains('settings')) {
 		db.createObjectStore('settings', { keyPath: 'key' });
 	}
 }
 
-/** Cuenta las imágenes por tarea recorriendo solo el índice (no lee el base64). */
+/** Cuenta las imágenes por dueño recorriendo solo el índice (no lee el base64). */
 function countImages(tx: IDBTransaction): Promise<Record<ID, number>> {
 	return new Promise((resolve, reject) => {
 		const counts: Record<ID, number> = {};
-		const req = tx.objectStore('images').index('taskId').openKeyCursor();
+		const req = tx.objectStore('images').index('ownerId').openKeyCursor();
 		req.onsuccess = () => {
 			const cursor = req.result;
 			if (!cursor) return resolve(counts);
-			const taskId = cursor.key as ID;
-			counts[taskId] = (counts[taskId] ?? 0) + 1;
+			const ownerId = cursor.key as ID;
+			counts[ownerId] = (counts[ownerId] ?? 0) + 1;
 			cursor.continue();
 		};
 		req.onerror = () => reject(req.error);
 	});
 }
 
-/** Borra las imágenes de una tarea dentro de una transacción que incluya `images`. */
-async function deleteImagesOf(tx: IDBTransaction, taskId: IDBValidKey) {
+/** Borra las notas y las imágenes de un dueño, en una transacción que incluya `notes` e `images`. */
+async function deleteNotesOf(tx: IDBTransaction, ownerId: IDBValidKey) {
+	tx.objectStore('notes').delete(ownerId);
 	const images = tx.objectStore('images');
-	const keys = await request(images.index('taskId').getAllKeys(taskId));
+	const keys = await request(images.index('ownerId').getAllKeys(ownerId));
 	for (const key of keys) images.delete(key);
 }
 
@@ -170,10 +192,11 @@ export class IndexedDbRepository implements DataRepository {
 	}
 
 	deleteArea(id: ID): Promise<void> {
-		return this.#tx(['areas', 'projects'], 'readwrite', async (tx) => {
+		return this.#tx(['areas', 'projects', 'notes', 'images'], 'readwrite', async (tx) => {
 			const projects = tx.objectStore('projects');
 			const inArea = (await request(projects.index('areaId').getAll(id))) as Project[];
 			for (const project of inArea) projects.put({ ...project, areaId: null });
+			await deleteNotesOf(tx, id);
 			tx.objectStore('areas').delete(id);
 		});
 	}
@@ -185,13 +208,14 @@ export class IndexedDbRepository implements DataRepository {
 	}
 
 	deleteProject(id: ID): Promise<void> {
-		return this.#tx(['projects', 'tasks', 'images'], 'readwrite', async (tx) => {
+		return this.#tx(['projects', 'tasks', 'notes', 'images'], 'readwrite', async (tx) => {
 			const tasks = tx.objectStore('tasks');
 			const taskIds = await request(tasks.index('projectId').getAllKeys(id));
 			for (const taskId of taskIds) {
-				await deleteImagesOf(tx, taskId);
+				await deleteNotesOf(tx, taskId);
 				tasks.delete(taskId);
 			}
+			await deleteNotesOf(tx, id);
 			tx.objectStore('projects').delete(id);
 		});
 	}
@@ -204,36 +228,61 @@ export class IndexedDbRepository implements DataRepository {
 	}
 
 	deleteTask(id: ID): Promise<void> {
-		return this.#tx(['tasks', 'images'], 'readwrite', async (tx) => {
+		return this.#tx(['tasks', 'notes', 'images'], 'readwrite', async (tx) => {
 			const tasks = tx.objectStore('tasks');
 			const byParent = tasks.index('parentId');
-			// Borra la tarea, todos sus descendientes y las imágenes de cada uno.
+			// Borra la tarea, todos sus descendientes, y las notas e imágenes de cada uno.
 			const pending: IDBValidKey[] = [id];
 			while (pending.length > 0) {
 				const current = pending.pop()!;
 				const children = await request(byParent.getAllKeys(current));
 				pending.push(...children);
-				await deleteImagesOf(tx, current);
+				await deleteNotesOf(tx, current);
 				tasks.delete(current);
 			}
 		});
 	}
 
-	listImages(taskId: ID): Promise<TaskImage[]> {
-		return this.#tx(['images'], 'readonly', (tx) =>
-			request(tx.objectStore('images').index('taskId').getAll(taskId) as IDBRequest<TaskImage[]>)
+	getNote(ownerId: ID): Promise<Note | undefined> {
+		return this.#tx(['notes'], 'readonly', (tx) =>
+			request(tx.objectStore('notes').get(ownerId) as IDBRequest<Note | undefined>)
 		);
 	}
 
-	saveImage(image: TaskImage): Promise<void> {
+	saveNote(note: Note): Promise<void> {
+		return this.#tx(['notes'], 'readwrite', (tx) => {
+			tx.objectStore('notes').put(note);
+		});
+	}
+
+	listImages(ownerId: ID): Promise<NoteImage[]> {
+		return this.#tx(['images'], 'readonly', (tx) =>
+			request(tx.objectStore('images').index('ownerId').getAll(ownerId) as IDBRequest<NoteImage[]>)
+		);
+	}
+
+	imageIdsOf(ownerId: ID): Promise<ID[]> {
+		return this.#tx(['images'], 'readonly', (tx) =>
+			request(tx.objectStore('images').index('ownerId').getAllKeys(ownerId) as IDBRequest<ID[]>)
+		);
+	}
+
+	getImage(id: ID): Promise<NoteImage | undefined> {
+		return this.#tx(['images'], 'readonly', (tx) =>
+			request(tx.objectStore('images').get(id) as IDBRequest<NoteImage | undefined>)
+		);
+	}
+
+	saveImage(image: NoteImage): Promise<void> {
 		return this.#tx(['images'], 'readwrite', (tx) => {
 			tx.objectStore('images').put(image);
 		});
 	}
 
-	deleteImage(id: ID): Promise<void> {
+	deleteImages(ids: ID[]): Promise<void> {
 		return this.#tx(['images'], 'readwrite', (tx) => {
-			tx.objectStore('images').delete(id);
+			const images = tx.objectStore('images');
+			for (const id of ids) images.delete(id);
 		});
 	}
 

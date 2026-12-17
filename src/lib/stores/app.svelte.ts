@@ -18,6 +18,7 @@ import {
 	type Progress
 } from '#lib/domain/progress.ts';
 import { completedAtError, parentCompletedAt } from '#lib/domain/completion.ts';
+import { initialDoc, orphanImages, plainText } from '#lib/domain/notes.ts';
 import {
 	DEFAULT_DURATION,
 	fromMinutes,
@@ -30,10 +31,13 @@ import {
 	type Area,
 	type ID,
 	type ItemKind,
+	type Note,
+	type NoteDoc,
+	type NoteImage,
+	type NoteOwner,
 	type Project,
 	type Tag,
 	type Task,
-	type TaskImage,
 	type TaskStatus,
 	type User
 } from '#lib/domain/types.ts';
@@ -93,7 +97,7 @@ class AppStore {
 	tasks = $state<Task[]>([]);
 	tags = $state<Tag[]>([]);
 	currentUserId = $state<ID | null>(null);
-	/** taskId → cuántas imágenes tiene. El contenido (base64) se pide al abrir la tarea. */
+	/** id del dueño (área, proyecto o tarea) → cuántas imágenes tienen sus notas. El base64 se pide al abrirlas. */
 	imageCounts = new SvelteMap<ID, number>();
 
 	currentUser = $derived(this.users.find((u) => u.id === this.currentUserId) ?? null);
@@ -387,6 +391,7 @@ class AppStore {
 			if (project.areaId === id) project.areaId = null;
 		}
 		this.areas = this.areas.filter((a) => a.id !== id);
+		this.imageCounts.delete(id);
 		await this.#persist(() => this.#repo.deleteArea(id));
 	}
 
@@ -418,6 +423,7 @@ class AppStore {
 
 	async deleteProject(id: ID) {
 		for (const task of this.tasks) if (task.projectId === id) this.imageCounts.delete(task.id);
+		this.imageCounts.delete(id);
 		this.tasks = this.tasks.filter((t) => t.projectId !== id);
 		this.projects = this.projects.filter((p) => p.id !== id);
 		await this.#persist(() => this.#repo.deleteProject(id));
@@ -636,21 +642,60 @@ class AppStore {
 		return null;
 	}
 
-	// ──────────────────────────── imágenes ───────────────────────────
+	// ───────────────────────── notas e imágenes ──────────────────────
 
-	imageCount(taskId: ID): number {
-		return this.imageCounts.get(taskId) ?? 0;
+	/** ¿Sigue existiendo el área, proyecto o tarea? */
+	ownerExists(owner: NoteOwner): boolean {
+		if (owner.type === 'task') return !!this.task(owner.id);
+		if (owner.type === 'project') return !!this.project(owner.id);
+		return !!this.area(owner.id);
 	}
 
-	/** Imágenes de una tarea con su contenido en base64, en el orden en que se agregaron. */
-	async listImages(taskId: ID): Promise<TaskImage[]> {
+	/**
+	 * Documento de las notas para abrirlo en el editor. Si aún no tiene, lo arma con lo de antes
+	 * (la descripción de la tarea y las imágenes de su galería) para no perder nada.
+	 * Lanza el error si no se pudo leer: así el editor no arranca vacío y no se borra nada.
+	 */
+	async openNote(owner: NoteOwner): Promise<NoteDoc> {
+		const note = await this.#repo.getNote(owner.id);
+		if (note) return note.content;
+		const images = (await this.#repo.listImages(owner.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+		const description = owner.type === 'task' ? (this.task(owner.id)?.description ?? '') : '';
+		return initialDoc(description, images);
+	}
+
+	/** Guarda las notas. En una tarea, su texto también queda como `description`. */
+	async saveNote(owner: NoteOwner, content: NoteDoc) {
+		if (!this.ownerExists(owner)) return; // se borró mientras se editaba
+		const ts = now();
+		const note: Note = {
+			ownerId: owner.id,
+			ownerType: owner.type,
+			content,
+			text: plainText(content),
+			updatedById: this.currentUserId!,
+			updatedAt: ts
+		};
+		const task = owner.type === 'task' ? this.task(owner.id) : undefined;
+		const descriptionChanged = !!task && task.description !== note.text;
+		if (task && descriptionChanged) Object.assign(task, { description: note.text, updatedAt: ts });
+		await this.#persist(async () => {
+			await this.#repo.saveNote(note);
+			if (task && descriptionChanged) await this.#repo.saveTasks([$state.snapshot(task)]);
+		});
+	}
+
+	imageCount(ownerId: ID): number {
+		return this.imageCounts.get(ownerId) ?? 0;
+	}
+
+	/** Una imagen con su contenido en base64 (`undefined` si ya no existe). */
+	async getImage(id: ID): Promise<NoteImage | undefined> {
 		try {
-			const images = await this.#repo.listImages(taskId);
-			return images.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+			return await this.#repo.getImage(id);
 		} catch (error) {
 			console.error(error);
-			this.error = `No se pudieron cargar las imágenes: ${errorMessage(error)}`;
-			return [];
+			return undefined;
 		}
 	}
 
@@ -659,25 +704,26 @@ class AppStore {
 	 * Devuelve las que se guardaron y un mensaje por cada una que no se pudo.
 	 */
 	async addImages(
-		taskId: ID,
+		owner: NoteOwner,
 		files: readonly File[],
-		onSaved?: (image: TaskImage) => void
-	): Promise<{ added: TaskImage[]; errors: string[] }> {
-		const added: TaskImage[] = [];
+		onSaved?: (image: NoteImage) => void
+	): Promise<{ added: NoteImage[]; errors: string[] }> {
+		const added: NoteImage[] = [];
 		const errors: string[] = [];
 		for (const file of files) {
-			if (!this.task(taskId)) break; // se borró la tarea mientras tanto
+			if (!this.ownerExists(owner)) break; // se borró mientras tanto
 			try {
 				const prepared = await prepareImage(file);
-				const image: TaskImage = {
+				const image: NoteImage = {
 					...prepared,
 					id: newId(),
-					taskId,
+					ownerType: owner.type,
+					ownerId: owner.id,
 					createdById: this.currentUserId!,
 					createdAt: now()
 				};
 				await this.#repo.saveImage(image);
-				this.imageCounts.set(taskId, this.imageCount(taskId) + 1);
+				this.imageCounts.set(owner.id, this.imageCount(owner.id) + 1);
 				added.push(image);
 				onSaved?.(image);
 			} catch (error) {
@@ -688,11 +734,24 @@ class AppStore {
 		return { added, errors };
 	}
 
-	async deleteImage(image: Pick<TaskImage, 'id' | 'taskId'>) {
-		const count = this.imageCount(image.taskId) - 1;
-		if (count > 0) this.imageCounts.set(image.taskId, count);
-		else this.imageCounts.delete(image.taskId);
-		await this.#persist(() => this.#repo.deleteImage(image.id));
+	/**
+	 * Borra las imágenes del dueño que ya no están en sus notas (se quitaron del documento).
+	 * Se llama al cerrar el editor, cuando ya no hay «deshacer» que las pueda traer de vuelta.
+	 * Devuelve los ids borrados.
+	 */
+	async collectImages(owner: NoteOwner, doc: NoteDoc, alsoKeep: Iterable<ID> = []): Promise<ID[]> {
+		try {
+			const owned = await this.#repo.imageIdsOf(owner.id);
+			const doomed = orphanImages(owned, doc, alsoKeep);
+			if (doomed.length > 0) await this.#repo.deleteImages(doomed);
+			const count = owned.length - doomed.length;
+			if (count > 0) this.imageCounts.set(owner.id, count);
+			else this.imageCounts.delete(owner.id);
+			return doomed;
+		} catch (error) {
+			console.error(error);
+			return [];
+		}
 	}
 
 	// ─────────────────────────── etiquetas ───────────────────────────

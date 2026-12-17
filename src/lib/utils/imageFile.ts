@@ -11,9 +11,9 @@ import {
 	planImage,
 	renameForType
 } from '#lib/domain/images.ts';
-import type { TaskImage } from '#lib/domain/types.ts';
+import type { NoteImage } from '#lib/domain/types.ts';
 
-export type PreparedImage = Pick<TaskImage, 'name' | 'mimeType' | 'size' | 'width' | 'height' | 'data'>;
+export type PreparedImage = Pick<NoteImage, 'name' | 'mimeType' | 'size' | 'width' | 'height' | 'data'>;
 
 const WEBP_QUALITY = 0.88;
 

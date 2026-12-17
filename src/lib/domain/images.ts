@@ -1,7 +1,7 @@
 /**
  * Reglas de las imágenes adjuntas (funciones puras, para probarlas y portarlas a C#).
  *
- * El contenido se guarda en base64 SIN el prefijo `data:` (en `TaskImage.data`), con el tipo
+ * El contenido se guarda en base64 SIN el prefijo `data:` (en `NoteImage.data`), con el tipo
  * aparte (`mimeType`). Así viaja tal cual en JSON y cabe en `NVARCHAR(MAX)` en SQL.
  *
  * Antes de guardar:
