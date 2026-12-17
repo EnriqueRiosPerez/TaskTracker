@@ -1,7 +1,6 @@
 <script lang="ts">
 	import {
 		DAY_MINUTES,
-		formatPlacement,
 		formatTimes,
 		fromMinutes,
 		hasEnded,
@@ -12,7 +11,7 @@
 	import { layoutDay } from '#lib/utils/calendarLayout.ts';
 	import { formatLong, WEEKDAYS, type CalendarDay } from '#lib/utils/dates.ts';
 	import type { CalendarController } from './controller.svelte.ts';
-	import { label, type SpanEntry } from './entries.ts';
+	import { describeEntry, label, type SpanEntry } from './entries.ts';
 	import WeekRow from './WeekRow.svelte';
 
 	let {
@@ -112,11 +111,13 @@
 							{@const event = task.kind === 'event'}
 							{@const status = store.statusOf(task)}
 							{@const duration = p.endMin! - p.startMin!}
+							{@const locked = ctl.locked(task)}
 							<div
 								class="block {event ? 'event' : status}"
 								class:compact={duration < 45}
 								class:past={event && hasEnded(p, today, nowMin)}
 								class:dragged={ctl.isDragging(task.id)}
+								class:locked
 								style:top={pct(p.startMin!)}
 								style:height="calc({pct(Math.max(duration, MIN_BLOCK))} - 2px)"
 								style:left="calc((100% - {FREE_STRIP}px) * {block.column / block.columns} + 2px)"
@@ -127,7 +128,7 @@
 								data-kind={task.kind}
 								role="button"
 								tabindex="0"
-								title={tooltip(task, formatPlacement(p))}
+								title={tooltip(task, describeEntry(task, p, locked))}
 								onpointerdown={(e) => ctl.startMove(e, task, 'time')}
 								onclick={() => !ctl.clickBlocked && onOpen(task)}
 								onkeydown={(e) => {
@@ -139,7 +140,9 @@
 							>
 								<span class="block-title">{label(task)}</span>
 								<span class="block-time">{formatTimes(p)}</span>
-								<span class="handle-y" role="presentation" onpointerdown={(e) => ctl.startResizeTime(e, task)}></span>
+								{#if !locked}
+									<span class="handle-y" role="presentation" onpointerdown={(e) => ctl.startResizeTime(e, task)}></span>
+								{/if}
 							</div>
 						{/each}
 
@@ -358,6 +361,10 @@
 			inset 3px 0 0 var(--dot),
 			0 0 0 2px var(--accent),
 			0 8px 20px rgba(15, 15, 15, 0.22);
+	}
+
+	.block.locked {
+		cursor: pointer;
 	}
 
 	.block.past {

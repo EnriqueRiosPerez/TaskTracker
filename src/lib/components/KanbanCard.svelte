@@ -2,10 +2,10 @@
 	import type { Task } from '#lib/domain/types.ts';
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
-	import { formatWhen } from '#lib/domain/schedule.ts';
+	import { formatWhen, whenWithClose } from '#lib/domain/schedule.ts';
 	import { formatClosed, timeliness } from '#lib/domain/completion.ts';
 	import Icon from './Icon.svelte';
-	import { todayKey } from '#lib/utils/dates.ts';
+	import { formatShort, todayKey } from '#lib/utils/dates.ts';
 	import Avatar from './Avatar.svelte';
 	import Checkbox from './Checkbox.svelte';
 	import ProgressBar from './ProgressBar.svelte';
@@ -47,6 +47,10 @@
 	/** Las completadas muestran cuándo se cerraron (y si fue tarde) en vez de la fecha límite. */
 	let closedAt = $derived(status === 'done' && task.completedAt ? formatClosed(task.completedAt) : null);
 	let late = $derived(status === 'done' ? timeliness(task) : null);
+	/** Sin fecha de fin: se antepone el inicio, para ver cuánto duró («✓ 7 dic → 16 dic, 10:32»). */
+	let since = $derived(
+		closedAt && whenWithClose({ ...task, status }).fromClose ? `${formatShort(task.startDate!)} → ` : ''
+	);
 
 	function open() {
 		ui.openTaskId = task.id;
@@ -135,7 +139,7 @@
 					class:overdue={late?.kind === 'late'}
 					title={late?.kind === 'late' ? `Cerrada ${late.by} tarde` : late?.kind === 'on_time' ? 'Cerrada a tiempo' : 'Cerrada'}
 				>
-					{`✓ ${closedAt}${late?.kind === 'late' ? ` · ${late.by} tarde` : ''}`}
+					{`✓ ${since}${closedAt}${late?.kind === 'late' ? ` · ${late.by} tarde` : ''}`}
 				</span>
 			{:else if when}
 				<span class="due" class:overdue>{when}</span>

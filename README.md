@@ -42,6 +42,25 @@ El **estado de la tarea padre es automático**: todas las subtareas cerradas →
 - La tabla (columna *Cerrada*) y el Kanban muestran cuándo se cerró, **si fue a tiempo o cuánto tarde** contra la fecha límite (con hora de fin, a esa hora; sin hora, al final del día) y **cuánto tardó** desde la fecha de inicio o, si no tiene, desde que se creó.
 - Reglas en `src/lib/domain/completion.ts` (pruebas en `tests/completion.test.ts`).
 
+### Lo real en el calendario
+
+Una tarea completada se dibuja con **lo que realmente duró**, sin tocar sus fechas planeadas (la fecha de fin no se modifica; reabrirla vuelve a lo planeado):
+
+| Planeado | Cerrada | En el calendario |
+|---|---|---|
+| Solo inicio (7 dic) | 16 dic | barra del 7 al 16 |
+| Inicio y fin (7–10) | 16 dic | del 7 al 16; del 11 al 16 rayado en rojo (retraso) |
+| Inicio y fin (7–10) | 9 dic | del 7 al 9 |
+| Solo fecha límite (10) | 13 dic | del 10 al 13, rayado en rojo |
+| Solo fecha límite (10) | a tiempo | en su día, como siempre |
+| Con hora (9:00–10:00) | ese día a las 13:30 | bloque 9:00–13:30 en la vista Semana |
+| Inicio en el futuro | antes de empezar | el día en que se cerró |
+
+- Las completadas **no se arrastran** (son lo que ya pasó); un clic abre el detalle, donde se corrige *Cerrada* y la barra se mueve sola.
+- Sin fecha de fin, la tabla y el panel muestran hasta el cierre («7–16 dic ✓») y el Kanban «✓ 7 dic → 16 dic, 10:32». Con fecha de fin se ven las planeadas, y el retraso va en *Cerrada*.
+- Los eventos y lo que no tiene fechas no cambian.
+- Reglas en `actualPlacement` (`src/lib/domain/schedule.ts`, pruebas en `tests/actual.test.ts`).
+
 ## Áreas de trabajo
 
 Como los *Spaces* de ClickUp: **Área → Proyecto → Tarea → Subtarea**.
@@ -93,7 +112,7 @@ Pestañas **Tabla · Kanban · Calendario · Notas** (la vista queda en la URL: 
   - *Tareas*: una tarjeta por tarea con sus subtareas como checklist; la tarjeta cambia de columna sola al cerrar subtareas. Soltar una tarea con subtareas en *Completada* las cierra todas; en *Pendiente* las reabre (pide confirmación). No se puede forzar *En progreso*: se calcula.
   - *Subtareas*: una tarjeta por unidad de trabajo (subtareas y tareas sin subtareas).
 - **Calendario** (estilo Google Calendar), con vistas **Mes** y **Semana**:
-  - *Mes*: lo que abarca varios días es una barra continua (partida por semanas); lo que tiene hora se ve como «● 10:00 Título». Arrastra sobre varios días vacíos para crear; «+» en un día crea uno de un solo día; arrastra una barra para moverla (conserva duración y hora) y estira sus bordes para cambiar inicio o fin.
+  - *Mes*: lo que abarca varios días es una barra continua (partida por semanas); lo que tiene hora se ve como «● 10:00 Título». Arrastra sobre varios días vacíos para crear; «+» en un día crea uno de un solo día; arrastra una barra para moverla (conserva duración y hora) y estira sus bordes para cambiar inicio o fin. Las completadas se ven del inicio al cierre (ver *Lo real en el calendario*).
   - *Semana*: rejilla de horas. Arrastra en un horario vacío para crear un evento (un clic crea 1 hora); arrastra un bloque para moverlo de día u hora (en cuartos de hora) y estira su borde inferior para cambiar la hora de fin. Los que se enciman se reparten el ancho. Soltar un bloque en la fila «Todo el día» le quita la hora, y al revés le pone 1 hora.
   - «Sin fecha»: arrastra a un día (o a una hora) para darle fecha; suelta ahí una barra para quitársela.
   - Lo creado desde el calendario se descarta si se cierra sin escribir nada.

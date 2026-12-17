@@ -12,10 +12,12 @@ import {
 	fromMinutes,
 	moveToDay,
 	moveToTime,
+	actualPlacement,
 	placementOf,
 	snapDown,
 	snapNearest,
 	toWhen,
+	type Actual,
 	type Placement
 } from '#lib/domain/schedule.ts';
 import type { ID, ItemKind, Task } from '#lib/domain/types.ts';
@@ -120,7 +122,10 @@ export class CalendarController {
 
 	// ─────────────────────────── vista previa ───────────────────────────
 
-	/** Dónde dibujar una tarea: su lugar real o, si se está arrastrando, la vista previa. */
+	/**
+	 * Dónde dibujar una tarea: lo que realmente duró si ya se completó, lo planeado si no,
+	 * o la vista previa si se está arrastrando.
+	 */
 	placementFor(task: Task): Placement | null {
 		const i = this.interaction;
 		if (i && 'id' in i && i.id === task.id) {
@@ -128,7 +133,20 @@ export class CalendarController {
 			if (i.kind === 'resize-time') return { ...i.origin, endMin: i.endMin };
 			if (i.kind === 'move' && i.moved) return this.#moveResult(i);
 		}
-		return placementOf(task);
+		return this.actual(task)?.p ?? placementOf(task);
+	}
+
+	/** Lo real de una tarea completada (del inicio al cierre, y desde cuándo fue retraso). */
+	actual(task: Task): Actual | null {
+		return actualPlacement({ ...task, status: store.statusOf(task) });
+	}
+
+	/**
+	 * Las tareas completadas no se arrastran: su barra es lo que ya pasó (del inicio al cierre).
+	 * Sus fechas se cambian en el detalle.
+	 */
+	locked(task: Task): boolean {
+		return task.kind === 'task' && store.statusOf(task) === 'done';
 	}
 
 	isDragging(id: ID): boolean {
@@ -165,6 +183,10 @@ export class CalendarController {
 
 	startMove(event: PointerEvent, task: Task, from: Source) {
 		if (event.button !== 0) return;
+		if (this.locked(task)) {
+			event.stopPropagation(); // un clic la abre, pero no empieza una selección debajo
+			return;
+		}
 		event.preventDefault(); // evita seleccionar texto
 		event.stopPropagation(); // no empezar una selección en la celda de abajo
 		const origin = placementOf(task);
@@ -192,7 +214,7 @@ export class CalendarController {
 	}
 
 	startResizeDays(event: PointerEvent, task: Task, edge: 'start' | 'end') {
-		if (event.button !== 0) return;
+		if (event.button !== 0 || this.locked(task)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		const origin = placementOf(task);
@@ -200,7 +222,7 @@ export class CalendarController {
 	}
 
 	startResizeTime(event: PointerEvent, task: Task) {
-		if (event.button !== 0) return;
+		if (event.button !== 0 || this.locked(task)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		const origin = placementOf(task);

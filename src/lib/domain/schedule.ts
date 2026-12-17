@@ -8,7 +8,8 @@
  *
  * Funciones puras (sin Svelte ni IndexedDB) para probarlas y portarlas tal cual a C#.
  */
-import { addDays, diffDays, formatRange, formatShort, spanOf } from '../utils/dates.ts';
+import { addDays, diffDays, formatRange, formatShort, spanOf, toKey } from '../utils/dates.ts';
+import type { ItemKind, TaskStatus } from './types.ts';
 
 /** Los campos de fecha y hora de una tarea/evento, tal como se guardan. */
 export interface When {
@@ -139,6 +140,70 @@ export function normalizeWhen(when: When): When {
 		if (end <= start) start = end - SNAP;
 	}
 	return { startDate, dueDate, startTime: fromMinutes(start), endTime: fromMinutes(end) };
+}
+
+// ───────────────────── lo real: cuánto duró una tarea completada ─────────────────────
+
+/** Lo que hace falta para saber cuánto duró realmente. */
+export interface ActualInput extends When {
+	kind: ItemKind;
+	/** El estado efectivo (en una tarea con subtareas, el calculado). */
+	status: TaskStatus;
+	completedAt: string | null;
+}
+
+export interface Actual {
+	/** Del inicio al cierre: lo que realmente duró. */
+	p: Placement;
+	/** Se cerró después de su fecha límite: desde este día el tramo es retraso. */
+	lateFrom: string | null;
+}
+
+/**
+ * Lo que realmente duró una tarea completada, para dibujarla así en el calendario.
+ * Las fechas planeadas NO se tocan (se siguen usando para «a tiempo / tarde»).
+ *   - Con fecha de inicio: del inicio al día del cierre. Si no tenía fin, el fin es el cierre;
+ *     si lo tenía, la barra se acorta (cerró antes) o se alarga con el retraso (cerró tarde).
+ *   - Solo fecha límite (todo el día): se queda en su día si cerró a tiempo; si cerró tarde, del límite al cierre.
+ *     Con hora sí tiene inicio (su hora), así que se trata como la anterior.
+ *   - Cerrada antes de su fecha de inicio: el día en que se cerró.
+ *   - Con hora: de la hora de inicio a la del cierre (en un solo día, un bloque en la vista Semana).
+ * `null` si no aplica (no está completada, es un evento o no tiene fechas): se dibuja lo planeado.
+ */
+export function actualPlacement(task: ActualInput): Actual | null {
+	if (task.kind === 'event' || task.status !== 'done' || !task.completedAt) return null;
+	const anchor = task.startDate ?? task.dueDate;
+	if (!anchor) return null;
+	const closed = new Date(task.completedAt);
+	if (Number.isNaN(closed.getTime())) return null;
+	const closeDay = toKey(closed);
+	const late = !!task.dueDate && closeDay > task.dueDate;
+	if (!task.startDate && task.startTime === null && !late) return null;
+	if (closeDay < anchor) return { p: { start: closeDay, end: closeDay, startMin: null, endMin: null }, lateFrom: null };
+
+	const lateFrom = late ? addDays(task.dueDate!, 1) : null;
+	if (task.startTime === null) return { p: { start: anchor, end: closeDay, startMin: null, endMin: null }, lateFrom };
+	const startMin = toMinutes(task.startTime);
+	const closeMin = closed.getHours() * 60 + closed.getMinutes();
+	const endMin = anchor === closeDay ? Math.min(LAST_MINUTE, Math.max(closeMin, startMin + SNAP)) : closeMin;
+	return { p: { start: anchor, end: closeDay, startMin, endMin }, lateFrom };
+}
+
+/** Dónde se dibuja: lo real si se completó; si no, lo planeado. */
+export function shownPlacement(task: ActualInput): Placement | null {
+	return actualPlacement(task)?.p ?? placementOf(task);
+}
+
+/**
+ * Las fechas en la tabla y el panel: las planeadas. Si no tenía fecha de fin y ya se completó,
+ * el fin que se muestra es el cierre (`fromClose`), sin guardarlo como fecha de fin.
+ */
+export function whenWithClose(task: ActualInput): { text: string; fromClose: boolean } {
+	const actual = actualPlacement(task);
+	if (actual && task.startDate && !task.dueDate && actual.p.start === task.startDate) {
+		return { text: formatPlacement(actual.p), fromClose: true };
+	}
+	return { text: formatWhen(task), fromClose: false };
 }
 
 /** «10:00–11:30». Vacío si es de todo el día. */

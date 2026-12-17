@@ -3,13 +3,14 @@
 		DEFAULT_DURATION,
 		durationMinutes,
 		formatDuration,
-		formatWhen,
 		fromMinutes,
 		inTimeGrid,
 		nextHour,
 		placementOf,
-		toMinutes
+		toMinutes,
+		whenWithClose
 	} from '#lib/domain/schedule.ts';
+	import { formatClosed } from '#lib/domain/completion.ts';
 	import type { Task } from '#lib/domain/types.ts';
 	import { store, type TaskPatch } from '#lib/stores/app.svelte.ts';
 	import { diffDays, todayKey } from '#lib/utils/dates.ts';
@@ -20,6 +21,8 @@
 
 	let open = $state(false);
 	let p = $derived(placementOf(task));
+	/** Lo que se muestra: las fechas planeadas; sin fin y ya completada, hasta el cierre. */
+	let shown = $derived(whenWithClose({ ...task, status: store.statusOf(task) }));
 	let timed = $derived(task.startTime !== null);
 	let days = $derived(p ? diffDays(p.start, p.end) + 1 : 0);
 	let overdue = $derived(
@@ -73,9 +76,17 @@
 
 <Popover bind:open label="Fechas" width={330}>
 	{#snippet trigger()}
-		<button type="button" class="trigger" class:overdue aria-label="Editar fechas" onclick={() => (open = !open)}>
+		<button
+			type="button"
+			class="trigger"
+			class:overdue
+			aria-label="Editar fechas"
+			title={shown.fromClose ? 'No tenía fecha de fin: se muestra hasta que se cerró' : undefined}
+			onclick={() => (open = !open)}
+		>
 			{#if p}
-				{formatWhen(task)}
+				{shown.text}
+				{#if shown.fromClose}<span class="closed-mark" aria-label="hasta el cierre">✓</span>{/if}
 			{:else}
 				<span class="placeholder">{placeholder}</span>
 			{/if}
@@ -129,6 +140,13 @@
 			Todo el día
 		</label>
 
+		{#if shown.fromClose && task.completedAt}
+			<p class="closed-note">
+				Completada sin fecha de fin: en el calendario y en la tabla se ve hasta su cierre ({formatClosed(task.completedAt)}).
+				La fecha de fin sigue vacía.
+			</p>
+		{/if}
+
 		<p class="summary">
 			{#if !p}
 				Sin fechas: no aparece en el calendario.
@@ -136,7 +154,7 @@
 				{formatDuration(durationMinutes(p))}{#if inTimeGrid(p)}&nbsp;· en la vista Semana se ve en su horario{/if}
 			{:else if days > 1}
 				{days} días · se verá como una barra en el calendario
-			{:else}
+			{:else if !shown.fromClose}
 				Un día. Agrega inicio y fin para que abarque varios días.
 			{/if}
 		</p>
@@ -173,6 +191,21 @@
 
 	.placeholder {
 		color: var(--text-faint);
+	}
+
+	.closed-mark {
+		margin-left: 4px;
+		color: var(--success);
+		font-size: 12px;
+	}
+
+	.closed-note {
+		margin: 0;
+		padding: 6px 8px;
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		font-size: 12px;
+		color: var(--text-muted);
 	}
 
 	.editor {

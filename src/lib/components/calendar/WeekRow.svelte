@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { formatPlacement, fromMinutes, hasEnded, inTimeGrid } from '#lib/domain/schedule.ts';
+	import { fromMinutes, hasEnded, inTimeGrid } from '#lib/domain/schedule.ts';
 	import type { Task } from '#lib/domain/types.ts';
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { layoutWeek } from '#lib/utils/calendarLayout.ts';
 	import { formatLong, type CalendarDay } from '#lib/utils/dates.ts';
 	import Icon from '../Icon.svelte';
 	import type { CalendarController } from './controller.svelte.ts';
-	import { label, type SpanEntry } from './entries.ts';
+	import { describeEntry, label, type SpanEntry } from './entries.ts';
 
 	let {
 		ctl,
@@ -38,6 +38,17 @@
 	let keys = $derived(days.map((d) => d.key));
 	let layout = $derived(layoutWeek(keys, entries));
 	let selection = $derived(ctl.daySelection(keys));
+
+	/**
+	 * Qué parte de un tramo es retraso (de `lateFrom` en adelante): desde qué % de su borde izquierdo
+	 * y si empieza en este tramo (ahí se marca la fecha límite). `null` si en este tramo no hay retraso.
+	 */
+	function lateIn(lateFrom: string | null, colStart: number, colEnd: number) {
+		if (!lateFrom || lateFrom > keys[colEnd]) return null;
+		const starts = lateFrom > keys[colStart];
+		const col = starts ? keys.indexOf(lateFrom) : colStart;
+		return { left: ((col - colStart) / (colEnd - colStart + 1)) * 100, starts };
+	}
 
 	function tooltip(task: Task, text: string) {
 		const where = global ? ` · ${store.project(task.projectId)?.name || (task.projectId ? 'Sin título' : 'Personal')}` : '';
@@ -93,6 +104,9 @@
 		{@const status = store.statusOf(task)}
 		<!-- Vista Mes: con hora y de un solo día → punto + hora, sin relleno (como Google Calendar). -->
 		{@const dotted = keepTime && inTimeGrid(p)}
+		<!-- Completada: es lo que ya pasó (del inicio al cierre); no se arrastra y el retraso va en rojo. -->
+		{@const locked = ctl.locked(task)}
+		{@const late = locked ? lateIn(ctl.actual(task)?.lateFrom ?? null, segment.colStart, segment.colEnd) : null}
 		<div
 			class="bar {event ? 'event' : status}"
 			class:dotted
@@ -101,6 +115,7 @@
 			class:overdue={!event && !!task.dueDate && task.dueDate < today && status !== 'done'}
 			class:past={event && hasEnded(p, today, nowMin)}
 			class:dragged={ctl.isDragging(task.id)}
+			class:locked
 			style:grid-column="{segment.colStart + 1} / {segment.colEnd + 2}"
 			style:grid-row={segment.lane + 2}
 			data-start={segment.start}
@@ -108,7 +123,7 @@
 			data-kind={task.kind}
 			role="button"
 			tabindex="0"
-			title={tooltip(task, formatPlacement(p))}
+			title={tooltip(task, describeEntry(task, p, locked))}
 			onpointerdown={(event) => ctl.startMove(event, task, 'days')}
 			onclick={() => !ctl.clickBlocked && onOpen(task)}
 			onkeydown={(event) => {
@@ -118,7 +133,10 @@
 				}
 			}}
 		>
-			{#if !dotted && !segment.continuesBefore}
+			{#if late}
+				<span class="late" class:starts={late.starts} style:left="{late.left}%" aria-hidden="true"></span>
+			{/if}
+			{#if !dotted && !locked && !segment.continuesBefore}
 				<span class="handle start" role="presentation" onpointerdown={(event) => ctl.startResizeDays(event, task, 'start')}></span>
 			{/if}
 			<span class="dot"></span>
@@ -126,7 +144,7 @@
 				<span class="bar-time">{fromMinutes(p.startMin)}</span>
 			{/if}
 			<span class="bar-title">{label(task)}</span>
-			{#if !dotted && !segment.continuesAfter}
+			{#if !dotted && !locked && !segment.continuesAfter}
 				<span class="handle end" role="presentation" onpointerdown={(event) => ctl.startResizeDays(event, task, 'end')}></span>
 			{/if}
 		</div>
@@ -274,6 +292,32 @@
 
 	.bar.past {
 		opacity: 0.6;
+	}
+
+	.bar.locked {
+		overflow: hidden;
+		cursor: pointer;
+	}
+
+	/* Tramo de retraso: después de la fecha límite, hasta el cierre. */
+	.late {
+		position: absolute;
+		inset: 0 0 0 auto;
+		background: repeating-linear-gradient(
+			135deg,
+			color-mix(in srgb, var(--danger) 30%, transparent) 0 4px,
+			color-mix(in srgb, var(--danger) 12%, transparent) 4px 8px
+		);
+		pointer-events: none;
+	}
+
+	/* Donde termina la fecha límite. */
+	.late.starts {
+		box-shadow: inset 2px 0 0 var(--danger);
+	}
+
+	.bar.locked > :not(.late) {
+		position: relative;
 	}
 
 	.pending {

@@ -188,10 +188,10 @@
 		<p class="tips">
 			{#if mode === 'month'}
 				Arrastra sobre varios días para crear · arrastra una barra para moverla · estira sus bordes para cambiar
-				inicio o fin
+				inicio o fin · las completadas se ven del inicio al cierre
 			{:else}
 				Arrastra en un horario vacío para crear un evento (o haz clic: 1 hora) · arrastra un bloque para moverlo ·
-				estira su borde inferior para cambiar la hora de fin
+				estira su borde inferior para cambiar la hora de fin · las completadas se ven del inicio al cierre
 			{/if}
 		</p>
 
