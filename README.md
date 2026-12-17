@@ -61,6 +61,7 @@ Una tarea completada se dibuja con **lo que realmente duró**, sin tocar sus fec
 - Los eventos y lo que no tiene fechas no cambian.
 - **En curso:** una tarea *En progreso* con solo fecha de inicio va del inicio a hoy y crece un día cada día; su final queda abierto (se desvanece y termina punteado). Arrastrarla cambia cuándo empezó (el final sigue en hoy); estirar su borde final le pone fecha de fin. Al completarla pasa a lo real (del inicio al cierre).
 - **Completadas** (botón en el encabezado del calendario): muestra u oculta las tareas completadas; el número dice cuántas hay en el mes o la semana, aunque estén ocultas. Se recuerda en este navegador.
+- **Pendientes** (lo que no se ha iniciado): siempre a la vista en la lista *Pendientes*, junto a *Sin fecha*, de cualquier mes y de lo que más urge a lo que menos («Venció el 10 dic» y «Debía iniciar el 7 dic» en rojo, «Inicia hoy», «Inicia el 22 dic»). También se dibujan en el calendario en su fecha: una pendiente de diciembre se ve en diciembre y, ya en enero, sigue en la lista. Arrastrarlas a un día cambia su fecha; soltarlas en *Sin fecha* se las quita. El botón *Pendientes* (encendido al inicio) las quita del calendario si quieres despejarlo; siguen en la lista.
 - Reglas en `actualPlacement` y `ongoingPlacement` (`src/lib/domain/schedule.ts`, pruebas en `tests/actual.test.ts`).
 
 ## Áreas de trabajo

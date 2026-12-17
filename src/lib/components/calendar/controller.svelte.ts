@@ -49,7 +49,8 @@ type Target =
 	| { kind: 'time'; key: string; minutes: number }
 	| { kind: 'undated' };
 
-type Source = 'days' | 'time' | 'undated';
+/** De dónde se arrastra: el calendario, la lista «Sin fecha» o la lista «Pendientes». */
+type Source = 'days' | 'time' | 'undated' | 'pending';
 
 type Interaction =
 	| {

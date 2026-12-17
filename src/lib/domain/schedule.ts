@@ -201,6 +201,24 @@ export function ongoingPlacement(task: ActualInput, today: string): Placement | 
 	return { start: task.startDate, end: today, startMin: null, endMin: null };
 }
 
+/**
+ * Para la lista «Pendientes» del calendario (lo que no se ha iniciado): qué tan urgente es.
+ *   - «Venció el 10 dic» / «Debía iniciar el 7 dic» → `late` (ya debía estar en marcha);
+ *   - «Inicia hoy» / «Vence hoy» → `today`;
+ *   - «Inicia el 22 dic» / «Vence el 22 dic» → `later`.
+ * `null` si no tiene fechas.
+ */
+export function pendingNote(when: When, today: string): { text: string; tone: 'late' | 'today' | 'later' } | null {
+	const { startDate: start, dueDate: due } = when;
+	if (due && due < today) return { text: `Venció el ${formatShort(due)}`, tone: 'late' };
+	if (start && start < today) return { text: `Debía iniciar el ${formatShort(start)}`, tone: 'late' };
+	if (start === today) return { text: 'Inicia hoy', tone: 'today' };
+	if (due === today) return { text: 'Vence hoy', tone: 'today' };
+	if (start) return { text: `Inicia el ${formatShort(start)}`, tone: 'later' };
+	if (due) return { text: `Vence el ${formatShort(due)}`, tone: 'later' };
+	return null;
+}
+
 /** Dónde se dibuja: lo real si se completó, hasta hoy si está en curso, y si no, lo planeado. */
 export function shownPlacement(task: ActualInput, today: string): Placement | null {
 	return actualPlacement(task)?.p ?? ongoingPlacement(task, today) ?? placementOf(task);

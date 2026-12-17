@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatPlacement, formatTimes, type Placement } from '#lib/domain/schedule.ts';
+	import { formatPlacement, formatTimes, formatWhen, pendingNote, type Placement } from '#lib/domain/schedule.ts';
 	import type { ID, Task } from '#lib/domain/types.ts';
 	import { newEventWhen, store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
@@ -77,6 +77,8 @@
 		projectId ? store.calendarItems(projectId) : areaId ? store.areaTasks(areaId) : store.calendarItems(null)
 	);
 	const isDone = (task: Task) => task.kind === 'task' && store.statusOf(task) === 'done';
+	/** Pendiente = no se ha iniciado. */
+	const isPending = (task: Task) => task.kind === 'task' && store.statusOf(task) === 'pending';
 	const overlaps = (e: SpanEntry) => e.start <= rangeEnd && e.end >= rangeStart;
 	let allEntries = $derived.by(() => {
 		const list: SpanEntry[] = [];
@@ -89,8 +91,31 @@
 	/** Botón «Completadas»: mostrar u ocultar las tareas completadas (se recuerda). */
 	let showDone = $derived(ui.calendarShowDone);
 	let doneInRange = $derived(allEntries.filter((e) => overlaps(e) && isDone(e.item.task)).length);
-	let entries = $derived(showDone ? allEntries : allEntries.filter((e) => !isDone(e.item.task)));
+	/** Botón «Pendientes»: si además de la lista se dibujan en el calendario (se recuerda; empieza encendido). */
+	let showPending = $derived(ui.calendarShowPending);
+	let pendingInRange = $derived(allEntries.filter((e) => overlaps(e) && isPending(e.item.task)).length);
+	let entries = $derived(
+		allEntries.filter(({ item: { task } }) => {
+			if (ctl.isDragging(task.id)) return true; // lo que se arrastra se ve aunque esté oculto
+			if (!showDone && isDone(task)) return false;
+			return showPending || !isPending(task);
+		})
+	);
 	let inRange = $derived(entries.filter(overlaps).length);
+	/**
+	 * Lista «Pendientes»: lo que no se ha iniciado y tiene fecha, de cualquier mes (siempre a la vista),
+	 * de lo que más urge a lo que menos. Lo que no tiene fecha va en «Sin fecha».
+	 */
+	let pendingList = $derived(
+		items
+			.filter((t) => isPending(t) && spanOf(t))
+			.sort(
+				(a, b) =>
+					spanOf(a)!.start.localeCompare(spanOf(b)!.start) ||
+					spanOf(a)!.end.localeCompare(spanOf(b)!.end) ||
+					a.createdAt.localeCompare(b.createdAt)
+			)
+	);
 	let undated = $derived(
 		items.filter((t) => !spanOf(t) && (t.kind === 'event' || store.statusOf(t) !== 'done'))
 	);
@@ -134,16 +159,18 @@
 	}
 </script>
 
-{#snippet chip(task: Task, p: Placement | null, draggable: boolean)}
+<!-- `from`: de qué lista se arrastra («Sin fecha» o «Pendientes»); `null` = no se arrastra (agenda). -->
+{#snippet chip(task: Task, p: Placement | null, from: 'undated' | 'pending' | null)}
 	{@const detail = sub(task, p)}
+	{@const note = from === 'pending' ? pendingNote(task, today) : null}
 	<div
 		class="chip {task.kind === 'event' ? 'event' : store.statusOf(task)}"
-		class:draggable
+		class:draggable={from !== null}
 		role="button"
 		tabindex="0"
-		title={label(task)}
+		title={note ? `${label(task)} · ${formatWhen(task)}` : label(task)}
 		data-kind={task.kind}
-		onpointerdown={(event) => draggable && ctl.startMove(event, task, 'undated')}
+		onpointerdown={(event) => from && ctl.startMove(event, task, from)}
 		onclick={() => !ctl.clickBlocked && open(task)}
 		onkeydown={(event) => {
 			if (event.key === 'Enter' || event.key === ' ') {
@@ -159,7 +186,11 @@
 		{/if}
 		<span class="chip-text">
 			<span class="chip-title">{label(task)}</span>
-			{#if detail}<span class="chip-sub">{detail}</span>{/if}
+			{#if note}
+				<span class="chip-sub"><span class="note {note.tone}">{note.text}</span>{detail ? ` · ${detail}` : ''}</span>
+			{:else if detail}
+				<span class="chip-sub">{detail}</span>
+			{/if}
 		</span>
 	</div>
 {/snippet}
@@ -184,22 +215,6 @@
 				<button type="button" aria-pressed={mode === 'month'} onclick={() => ui.setCalendarMode('month')}>Mes</button>
 				<button type="button" aria-pressed={mode === 'week'} onclick={() => ui.setCalendarMode('week')}>Semana</button>
 			</div>
-			<button
-				type="button"
-				class="toggle-done"
-				aria-pressed={showDone}
-				aria-label="Mostrar completadas ({doneInRange})"
-				title={showDone
-					? 'Ocultar las tareas completadas'
-					: `Mostrar las tareas completadas${doneInRange ? ` (${doneInRange} ${mode === 'month' ? 'este mes' : 'esta semana'})` : ''}`}
-				onclick={() => ui.toggleCalendarDone()}
-			>
-				<span class="box" aria-hidden="true">
-					{#if showDone}<Icon name="check" size={11} />{/if}
-				</span>
-				Completadas
-				<span class="done-count">{doneInRange}</span>
-			</button>
 			{#if areaProjects.length > 0}
 				<CreateInSelect projects={areaProjects} value={createIn} onChange={(id) => (chosen = id)} />
 			{/if}
@@ -207,16 +222,53 @@
 				<Icon name="plus" size={14} /> Evento
 			</button>
 		</header>
-		<p class="tips">
-			{#if mode === 'month'}
-				Arrastra sobre varios días para crear · arrastra una barra para moverla · estira sus bordes para cambiar
-				inicio o fin · las completadas van del inicio al cierre y las en curso, hasta hoy
-			{:else}
-				Arrastra en un horario vacío para crear un evento (o haz clic: 1 hora) · arrastra un bloque para moverlo ·
-				estira su borde inferior para cambiar la hora de fin · las completadas van del inicio al cierre y las en curso,
-				hasta hoy
-			{/if}
-		</p>
+		<!-- Qué se dibuja en el calendario (se recuerda) y cómo se usa. -->
+		<div class="toolbar">
+			<div class="toggles" role="group" aria-label="Mostrar en el calendario">
+				<button
+					type="button"
+					class="toggle pending"
+					aria-pressed={showPending}
+					aria-label="Mostrar pendientes en el calendario ({pendingInRange})"
+					title={showPending
+						? 'Quitar las pendientes del calendario (siguen en la lista «Pendientes»)'
+						: 'Dibujar las pendientes también en el calendario'}
+					onclick={() => ui.toggleCalendarPending()}
+				>
+					<span class="box" aria-hidden="true">
+						{#if showPending}<Icon name="check" size={11} />{/if}
+					</span>
+					Pendientes
+					<span class="toggle-count">{pendingInRange}</span>
+				</button>
+				<button
+					type="button"
+					class="toggle done"
+					aria-pressed={showDone}
+					aria-label="Mostrar completadas ({doneInRange})"
+					title={showDone
+						? 'Ocultar las tareas completadas'
+						: `Mostrar las tareas completadas${doneInRange ? ` (${doneInRange} ${mode === 'month' ? 'este mes' : 'esta semana'})` : ''}`}
+					onclick={() => ui.toggleCalendarDone()}
+				>
+					<span class="box" aria-hidden="true">
+						{#if showDone}<Icon name="check" size={11} />{/if}
+					</span>
+					Completadas
+					<span class="toggle-count">{doneInRange}</span>
+				</button>
+			</div>
+			<p class="tips">
+				{#if mode === 'month'}
+					Arrastra sobre varios días para crear · arrastra una barra para moverla · estira sus bordes para cambiar
+					inicio o fin · las completadas van del inicio al cierre y las en curso, hasta hoy
+				{:else}
+					Arrastra en un horario vacío para crear un evento (o haz clic: 1 hora) · arrastra un bloque para moverlo ·
+					estira su borde inferior para cambiar la hora de fin · las completadas van del inicio al cierre y las en curso,
+					hasta hoy
+				{/if}
+			</p>
+		</div>
 
 		<div class="grids">
 			{#if mode === 'month'}
@@ -241,7 +293,7 @@
 				<section class="agenda-day" class:today={entry.day.key === today}>
 					<h4>{formatLong(entry.day.key)}</h4>
 					{#each entry.items as span (span.item.task.id)}
-						{@render chip(span.item.task, span.item.p, false)}
+						{@render chip(span.item.task, span.item.p, null)}
 					{/each}
 				</section>
 			{:else}
@@ -252,17 +304,32 @@
 		</div>
 	</div>
 
-	<aside class="undated" class:over={ctl.overUndated} aria-label="Sin fecha" {@attach ctl.zone({ kind: 'undated' })}>
-		<h4>Sin fecha <span class="count">{undated.length}</span></h4>
-		<p class="hint">Arrastra a un día{mode === 'week' ? ' o a una hora' : ''} para darle fecha. Suelta aquí una barra para quitarle las fechas.</p>
-		<div class="chips">
-			{#each undated as task (task.id)}
-				{@render chip(task, null, true)}
-			{:else}
-				<p class="none">Todo lo pendiente tiene fecha.</p>
-			{/each}
-		</div>
-	</aside>
+	<div class="side">
+		<!-- Lo que no se ha iniciado, siempre a la vista: de cualquier mes, aunque en el calendario se vea otro. -->
+		<aside class="list pending-list" aria-label="Pendientes">
+			<h4>Pendientes <span class="count">{pendingList.length}</span></h4>
+			<p class="hint">Lo que no se ha iniciado. Arrastra a un día{mode === 'week' ? ' o a una hora' : ''} para cambiar su fecha.</p>
+			<div class="chips scroll">
+				{#each pendingList as task (task.id)}
+					{@render chip(task, null, 'pending')}
+				{:else}
+					<p class="none">Nada pendiente con fecha.</p>
+				{/each}
+			</div>
+		</aside>
+
+		<aside class="list undated" class:over={ctl.overUndated} aria-label="Sin fecha" {@attach ctl.zone({ kind: 'undated' })}>
+			<h4>Sin fecha <span class="count">{undated.length}</span></h4>
+			<p class="hint">Arrastra a un día{mode === 'week' ? ' o a una hora' : ''} para darle fecha. Suelta aquí una barra para quitarle las fechas.</p>
+			<div class="chips">
+				{#each undated as task (task.id)}
+					{@render chip(task, null, 'undated')}
+				{:else}
+					<p class="none">Todo lo que falta tiene fecha.</p>
+				{/each}
+			</div>
+		</aside>
+	</div>
 </div>
 
 <style>
@@ -327,7 +394,7 @@
 		gap: 2px;
 	}
 
-	.toggle-done {
+	.toggle {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -340,15 +407,15 @@
 		color: var(--text-muted);
 	}
 
-	.toggle-done:hover {
+	.toggle:hover {
 		background: var(--bg-hover);
 	}
 
-	.toggle-done[aria-pressed='true'] {
+	.toggle[aria-pressed='true'] {
 		color: var(--text);
 	}
 
-	.toggle-done .box {
+	.toggle .box {
 		display: grid;
 		place-items: center;
 		width: 14px;
@@ -358,12 +425,17 @@
 		color: #fff;
 	}
 
-	.toggle-done[aria-pressed='true'] .box {
+	.toggle.done[aria-pressed='true'] .box {
 		border-color: var(--status-done-dot);
 		background: var(--status-done-dot);
 	}
 
-	.done-count {
+	.toggle.pending[aria-pressed='true'] .box {
+		border-color: var(--status-pending-dot);
+		background: var(--status-pending-dot);
+	}
+
+	.toggle-count {
 		min-width: 18px;
 		padding: 0 5px;
 		border-radius: 999px;
@@ -391,8 +463,23 @@
 		background: var(--bg-hover);
 	}
 
+	.toolbar {
+		display: flex;
+		align-items: center;
+		gap: 8px 16px;
+		margin: 8px 0 10px;
+	}
+
+	.toggles {
+		display: flex;
+		flex: none;
+		gap: 6px;
+	}
+
 	.tips {
-		margin: 4px 0 10px;
+		flex: 1;
+		min-width: 0;
+		margin: 0;
 		font-size: 12px;
 		color: var(--text-faint);
 	}
@@ -495,9 +582,33 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	.undated {
+	/* «Pendientes»: qué tan urgente es. */
+	.note.late {
+		color: var(--danger);
+	}
+
+	.note.today {
+		color: var(--accent);
+	}
+
+	/* Si hay muchas pendientes, la lista se desplaza y «Sin fecha» sigue a la vista. */
+	.chips.scroll {
+		max-height: min(45vh, 420px);
+		overflow-y: auto;
+		margin: -2px;
+		padding: 2px;
+	}
+
+	/* Columna derecha: «Pendientes» y «Sin fecha», siempre a la vista. */
+	.side {
 		position: sticky;
 		top: 16px;
+		display: grid;
+		gap: 12px;
+		min-width: 0;
+	}
+
+	.list {
 		display: grid;
 		gap: 8px;
 		padding: 12px;
@@ -515,7 +626,7 @@
 		outline-color: var(--accent);
 	}
 
-	.undated h4 {
+	.list h4 {
 		display: flex;
 		align-items: center;
 		gap: 6px;
@@ -576,7 +687,7 @@
 			grid-template-columns: minmax(0, 1fr);
 		}
 
-		.undated {
+		.side {
 			position: static;
 		}
 	}

@@ -4,6 +4,7 @@ import { localDateTime } from '../src/lib/domain/completion.ts';
 import {
 	actualPlacement,
 	ongoingPlacement,
+	pendingNote,
 	shownPlacement,
 	whenWithClose,
 	type ActualInput
@@ -129,6 +130,31 @@ describe('en curso (calendario)', () => {
 
 	test('al completarla, manda lo real (del inicio al cierre)', () => {
 		expect(shownPlacement(task({ startDate: '2026-12-07' }), TODAY)).toEqual(allDay('2026-12-07', '2026-12-16'));
+	});
+});
+
+describe('lista «Pendientes» del calendario', () => {
+	const w = (startDate: string | null, dueDate: string | null) => ({ startDate, dueDate, startTime: null, endTime: null });
+
+	test('ya debía estar en marcha: venció o debía iniciar', () => {
+		expect(pendingNote(w('2026-12-07', '2026-12-10'), TODAY)).toEqual({ text: 'Venció el 10 dic', tone: 'late' });
+		expect(pendingNote(w(null, '2026-12-10'), TODAY)).toEqual({ text: 'Venció el 10 dic', tone: 'late' });
+		expect(pendingNote(w('2026-12-07', null), TODAY)).toEqual({ text: 'Debía iniciar el 7 dic', tone: 'late' });
+		expect(pendingNote(w('2026-12-07', '2026-12-20'), TODAY)).toEqual({ text: 'Debía iniciar el 7 dic', tone: 'late' });
+	});
+
+	test('hoy', () => {
+		expect(pendingNote(w(TODAY, '2026-12-20'), TODAY)).toEqual({ text: 'Inicia hoy', tone: 'today' });
+		expect(pendingNote(w(null, TODAY), TODAY)).toEqual({ text: 'Vence hoy', tone: 'today' });
+	});
+
+	test('más adelante', () => {
+		expect(pendingNote(w('2026-12-22', '2026-12-24'), TODAY)).toEqual({ text: 'Inicia el 22 dic', tone: 'later' });
+		expect(pendingNote(w(null, '2026-12-22'), TODAY)).toEqual({ text: 'Vence el 22 dic', tone: 'later' });
+	});
+
+	test('sin fechas: nada', () => {
+		expect(pendingNote(w(null, null), TODAY)).toBeNull();
 	});
 });
 

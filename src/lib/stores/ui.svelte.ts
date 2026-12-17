@@ -8,6 +8,7 @@ export type CalendarMode = 'month' | 'week';
 const THEME_KEY = 'tasktracker-theme';
 const CALENDAR_KEY = 'tasktracker-calendar';
 const CALENDAR_DONE_KEY = 'tasktracker-calendar-done';
+const CALENDAR_PENDING_KEY = 'tasktracker-calendar-pending';
 const COLLAPSED_KEY = 'tasktracker-collapsed-areas';
 
 /** Grupo «Sin área» del menú lateral (para recordar si está plegado). */
@@ -61,6 +62,11 @@ class UiState {
 	calendarMode = $state<CalendarMode>(readPref(CALENDAR_KEY, ['month', 'week'], 'month'));
 	/** El calendario muestra las tareas completadas (botón «Completadas»). */
 	calendarShowDone = $state(readPref(CALENDAR_DONE_KEY, ['shown', 'hidden'], 'shown') === 'shown');
+	/**
+	 * Las pendientes (sin iniciar) siempre están en la lista «Pendientes»; esto decide si además
+	 * se dibujan en el calendario en su fecha (botón «Pendientes»). Empieza encendido.
+	 */
+	calendarShowPending = $state(readPref(CALENDAR_PENDING_KEY, ['shown', 'hidden'], 'shown') === 'shown');
 	/** Áreas plegadas en el menú lateral (ids, o `NO_AREA`). */
 	collapsedAreas = new SvelteSet<string>(typeof localStorage === 'undefined' ? [] : readList(COLLAPSED_KEY));
 
@@ -78,6 +84,11 @@ class UiState {
 	toggleCalendarDone() {
 		this.calendarShowDone = !this.calendarShowDone;
 		writePref(CALENDAR_DONE_KEY, this.calendarShowDone ? 'shown' : 'hidden');
+	}
+
+	toggleCalendarPending() {
+		this.calendarShowPending = !this.calendarShowPending;
+		writePref(CALENDAR_PENDING_KEY, this.calendarShowPending ? 'shown' : 'hidden');
 	}
 
 	toggleArea(key: string) {
