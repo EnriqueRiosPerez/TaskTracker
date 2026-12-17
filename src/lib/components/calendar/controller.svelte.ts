@@ -13,6 +13,7 @@ import {
 	moveToDay,
 	moveToTime,
 	actualPlacement,
+	ongoingPlacement,
 	placementOf,
 	snapDown,
 	snapNearest,
@@ -23,7 +24,7 @@ import {
 import type { ID, ItemKind, Task } from '#lib/domain/types.ts';
 import { store, type TaskInit } from '#lib/stores/app.svelte.ts';
 import { ui } from '#lib/stores/ui.svelte.ts';
-import { addDays, diffDays } from '#lib/utils/dates.ts';
+import { addDays, diffDays, todayKey } from '#lib/utils/dates.ts';
 
 /** Una fila de 7 días (semana del mes, o la fila «Todo el día» de la vista Semana). */
 interface DaysZone {
@@ -56,6 +57,8 @@ type Interaction =
 			id: ID;
 			from: Source;
 			origin: Placement | null;
+			/** En curso: mover cambia cuándo empezó y el final sigue en hoy. */
+			ongoing: boolean;
 			/** Qué día / cuántos minutos después del inicio se agarró: se conserva bajo el cursor. */
 			grabDays: number;
 			grabMinutes: number;
@@ -64,7 +67,16 @@ type Interaction =
 			x: number;
 			y: number;
 	  }
-	| { kind: 'resize-days'; id: ID; edge: 'start' | 'end'; origin: Placement; start: string; end: string }
+	| {
+			kind: 'resize-days';
+			id: ID;
+			edge: 'start' | 'end';
+			origin: Placement;
+			start: string;
+			end: string;
+			/** En curso: el borde inicial solo cambia el inicio; el final le pone fecha de fin. */
+			ongoing: boolean;
+	  }
 	| { kind: 'resize-time'; id: ID; origin: Placement; endMin: number }
 	| { kind: 'select-days'; anchor: string; current: string }
 	| { kind: 'select-time'; day: string; anchor: number; current: number; moved: boolean; closeOnly: boolean };
@@ -131,9 +143,36 @@ export class CalendarController {
 		if (i && 'id' in i && i.id === task.id) {
 			if (i.kind === 'resize-days') return { ...i.origin, start: i.start, end: i.end };
 			if (i.kind === 'resize-time') return { ...i.origin, endMin: i.endMin };
-			if (i.kind === 'move' && i.moved) return this.#moveResult(i);
+			if (i.kind === 'move' && i.moved) {
+				const result = this.#moveResult(i);
+				// En curso: la vista previa también va del nuevo inicio a hoy.
+				if (!i.ongoing || !result) return result;
+				return ongoingPlacement({ ...task, ...toWhen(result, true), status: 'in_progress' }, todayKey()) ?? result;
+			}
 		}
-		return this.actual(task)?.p ?? placementOf(task);
+		return this.actual(task)?.p ?? this.#ongoing(task) ?? placementOf(task);
+	}
+
+	/** En curso: «En progreso» con solo fecha de inicio; se dibuja del inicio a hoy. */
+	#ongoing(task: Task): Placement | null {
+		return ongoingPlacement({ ...task, status: store.statusOf(task) }, todayKey());
+	}
+
+	/**
+	 * Se dibuja con el final abierto (en curso). Mientras se arrastra: no si se le estira el final
+	 * (se le está poniendo fecha de fin) ni si se mueve a un inicio futuro.
+	 */
+	openEnded(task: Task): boolean {
+		const i = this.interaction;
+		if (i && 'id' in i && i.id === task.id) {
+			if (i.kind === 'resize-days') return i.ongoing && i.edge === 'start';
+			if (i.kind === 'move' && i.moved) {
+				const p = this.placementFor(task);
+				return i.ongoing && !!p && p.startMin === null && p.start <= todayKey();
+			}
+		}
+		const p = this.#ongoing(task);
+		return p !== null && p.startMin === null;
 	}
 
 	/** Lo real de una tarea completada (del inicio al cierre, y desde cuándo fue retraso). */
@@ -190,11 +229,14 @@ export class CalendarController {
 		event.preventDefault(); // evita seleccionar texto
 		event.stopPropagation(); // no empezar una selección en la celda de abajo
 		const origin = placementOf(task);
+		// Se agarra donde se ve (en curso, la barra va del inicio a hoy).
+		const shown = this.placementFor(task);
+		const ongoing = !!this.#ongoing(task);
 		const hit = this.#hit(event.clientX, event.clientY);
 		let grabDays = 0;
 		let grabMinutes = 0;
-		if (origin && from === 'days' && hit?.kind === 'days') {
-			grabDays = Math.min(diffDays(origin.start, origin.end), Math.max(0, diffDays(origin.start, hit.key)));
+		if (shown && from === 'days' && hit?.kind === 'days') {
+			grabDays = Math.min(diffDays(shown.start, shown.end), Math.max(0, diffDays(shown.start, hit.key)));
 		}
 		if (origin && from === 'time' && hit?.kind === 'time' && origin.startMin !== null) {
 			grabMinutes = hit.minutes - origin.startMin;
@@ -204,6 +246,7 @@ export class CalendarController {
 			id: task.id,
 			from,
 			origin,
+			ongoing,
 			grabDays,
 			grabMinutes,
 			target: hit,
@@ -217,8 +260,19 @@ export class CalendarController {
 		if (event.button !== 0 || this.locked(task)) return;
 		event.preventDefault();
 		event.stopPropagation();
-		const origin = placementOf(task);
-		if (origin) this.interaction = { kind: 'resize-days', id: task.id, edge, origin, start: origin.start, end: origin.end };
+		const ongoing = this.#ongoing(task);
+		const origin = ongoing ?? placementOf(task);
+		if (origin) {
+			this.interaction = {
+				kind: 'resize-days',
+				id: task.id,
+				edge,
+				origin,
+				start: origin.start,
+				end: origin.end,
+				ongoing: !!ongoing
+			};
+		}
 	}
 
 	startResizeTime(event: PointerEvent, task: Task) {
@@ -333,6 +387,12 @@ export class CalendarController {
 			}
 			case 'resize-days':
 				this.#blockClick();
+				if (i.start === i.origin.start && i.end === i.origin.end) return; // no cambió
+				if (i.ongoing) {
+					// En curso: el inicio se mueve solo; estirar el final le pone fecha de fin.
+					await store.updateTask(i.id, i.edge === 'start' ? { startDate: i.start } : { dueDate: i.end });
+					return;
+				}
 				await store.updateTask(i.id, toWhen({ ...i.origin, start: i.start, end: i.end }));
 				return;
 			case 'resize-time':

@@ -7,6 +7,7 @@ export type CalendarMode = 'month' | 'week';
 /** Claves de preferencias del navegador (también las lee el script de `app.html` antes de pintar). */
 const THEME_KEY = 'tasktracker-theme';
 const CALENDAR_KEY = 'tasktracker-calendar';
+const CALENDAR_DONE_KEY = 'tasktracker-calendar-done';
 const COLLAPSED_KEY = 'tasktracker-collapsed-areas';
 
 /** Grupo «Sin área» del menú lateral (para recordar si está plegado). */
@@ -58,6 +59,8 @@ class UiState {
 
 	theme = $state<ThemeChoice>(readPref(THEME_KEY, ['system', 'light', 'dark'], 'system'));
 	calendarMode = $state<CalendarMode>(readPref(CALENDAR_KEY, ['month', 'week'], 'month'));
+	/** El calendario muestra las tareas completadas (botón «Completadas»). */
+	calendarShowDone = $state(readPref(CALENDAR_DONE_KEY, ['shown', 'hidden'], 'shown') === 'shown');
 	/** Áreas plegadas en el menú lateral (ids, o `NO_AREA`). */
 	collapsedAreas = new SvelteSet<string>(typeof localStorage === 'undefined' ? [] : readList(COLLAPSED_KEY));
 
@@ -70,6 +73,11 @@ class UiState {
 	setCalendarMode(mode: CalendarMode) {
 		this.calendarMode = mode;
 		writePref(CALENDAR_KEY, mode);
+	}
+
+	toggleCalendarDone() {
+		this.calendarShowDone = !this.calendarShowDone;
+		writePref(CALENDAR_DONE_KEY, this.calendarShowDone ? 'shown' : 'hidden');
 	}
 
 	toggleArea(key: string) {

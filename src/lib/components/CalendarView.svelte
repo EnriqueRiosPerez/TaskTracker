@@ -76,7 +76,9 @@
 	let items = $derived(
 		projectId ? store.calendarItems(projectId) : areaId ? store.areaTasks(areaId) : store.calendarItems(null)
 	);
-	let entries = $derived.by(() => {
+	const isDone = (task: Task) => task.kind === 'task' && store.statusOf(task) === 'done';
+	const overlaps = (e: SpanEntry) => e.start <= rangeEnd && e.end >= rangeStart;
+	let allEntries = $derived.by(() => {
 		const list: SpanEntry[] = [];
 		for (const task of items) {
 			const p = ctl.placementFor(task);
@@ -84,7 +86,11 @@
 		}
 		return sortEntries(list);
 	});
-	let inRange = $derived(entries.filter((e) => e.start <= rangeEnd && e.end >= rangeStart).length);
+	/** Botón «Completadas»: mostrar u ocultar las tareas completadas (se recuerda). */
+	let showDone = $derived(ui.calendarShowDone);
+	let doneInRange = $derived(allEntries.filter((e) => overlaps(e) && isDone(e.item.task)).length);
+	let entries = $derived(showDone ? allEntries : allEntries.filter((e) => !isDone(e.item.task)));
+	let inRange = $derived(entries.filter(overlaps).length);
 	let undated = $derived(
 		items.filter((t) => !spanOf(t) && (t.kind === 'event' || store.statusOf(t) !== 'done'))
 	);
@@ -178,6 +184,22 @@
 				<button type="button" aria-pressed={mode === 'month'} onclick={() => ui.setCalendarMode('month')}>Mes</button>
 				<button type="button" aria-pressed={mode === 'week'} onclick={() => ui.setCalendarMode('week')}>Semana</button>
 			</div>
+			<button
+				type="button"
+				class="toggle-done"
+				aria-pressed={showDone}
+				aria-label="Mostrar completadas ({doneInRange})"
+				title={showDone
+					? 'Ocultar las tareas completadas'
+					: `Mostrar las tareas completadas${doneInRange ? ` (${doneInRange} ${mode === 'month' ? 'este mes' : 'esta semana'})` : ''}`}
+				onclick={() => ui.toggleCalendarDone()}
+			>
+				<span class="box" aria-hidden="true">
+					{#if showDone}<Icon name="check" size={11} />{/if}
+				</span>
+				Completadas
+				<span class="done-count">{doneInRange}</span>
+			</button>
 			{#if areaProjects.length > 0}
 				<CreateInSelect projects={areaProjects} value={createIn} onChange={(id) => (chosen = id)} />
 			{/if}
@@ -188,10 +210,11 @@
 		<p class="tips">
 			{#if mode === 'month'}
 				Arrastra sobre varios días para crear · arrastra una barra para moverla · estira sus bordes para cambiar
-				inicio o fin · las completadas se ven del inicio al cierre
+				inicio o fin · las completadas van del inicio al cierre y las en curso, hasta hoy
 			{:else}
 				Arrastra en un horario vacío para crear un evento (o haz clic: 1 hora) · arrastra un bloque para moverlo ·
-				estira su borde inferior para cambiar la hora de fin · las completadas se ven del inicio al cierre
+				estira su borde inferior para cambiar la hora de fin · las completadas van del inicio al cierre y las en curso,
+				hasta hoy
 			{/if}
 		</p>
 
@@ -302,6 +325,53 @@
 		display: flex;
 		align-items: center;
 		gap: 2px;
+	}
+
+	.toggle-done {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 28px;
+		padding: 0 10px 0 8px;
+		border: 1px solid var(--border-strong);
+		border-radius: 6px;
+		background: var(--bg-elevated);
+		font-size: 13px;
+		color: var(--text-muted);
+	}
+
+	.toggle-done:hover {
+		background: var(--bg-hover);
+	}
+
+	.toggle-done[aria-pressed='true'] {
+		color: var(--text);
+	}
+
+	.toggle-done .box {
+		display: grid;
+		place-items: center;
+		width: 14px;
+		height: 14px;
+		border: 1.5px solid var(--border-strong);
+		border-radius: 4px;
+		color: #fff;
+	}
+
+	.toggle-done[aria-pressed='true'] .box {
+		border-color: var(--status-done-dot);
+		background: var(--status-done-dot);
+	}
+
+	.done-count {
+		min-width: 18px;
+		padding: 0 5px;
+		border-radius: 999px;
+		background: var(--bg-subtle);
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-muted);
+		text-align: center;
 	}
 
 	.new-event {

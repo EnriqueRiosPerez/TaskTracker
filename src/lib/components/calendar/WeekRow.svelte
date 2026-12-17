@@ -107,6 +107,8 @@
 		<!-- Completada: es lo que ya pasó (del inicio al cierre); no se arrastra y el retraso va en rojo. -->
 		{@const locked = ctl.locked(task)}
 		{@const late = locked ? lateIn(ctl.actual(task)?.lateFrom ?? null, segment.colStart, segment.colEnd) : null}
+		<!-- En curso: va del inicio a hoy y crece cada día; el final queda abierto (punteado). -->
+		{@const ongoing = !locked && ctl.openEnded(task)}
 		<div
 			class="bar {event ? 'event' : status}"
 			class:dotted
@@ -116,6 +118,8 @@
 			class:past={event && hasEnded(p, today, nowMin)}
 			class:dragged={ctl.isDragging(task.id)}
 			class:locked
+			class:ongoing
+			class:open-end={ongoing && !segment.continuesAfter}
 			style:grid-column="{segment.colStart + 1} / {segment.colEnd + 2}"
 			style:grid-row={segment.lane + 2}
 			data-start={segment.start}
@@ -123,7 +127,7 @@
 			data-kind={task.kind}
 			role="button"
 			tabindex="0"
-			title={tooltip(task, describeEntry(task, p, locked))}
+			title={tooltip(task, describeEntry(task, p, { done: locked, ongoing }))}
 			onpointerdown={(event) => ctl.startMove(event, task, 'days')}
 			onclick={() => !ctl.clickBlocked && onOpen(task)}
 			onkeydown={(event) => {
@@ -297,6 +301,34 @@
 	.bar.locked {
 		overflow: hidden;
 		cursor: pointer;
+	}
+
+	/* En curso: el final queda abierto (se desvanece y termina punteado) porque sigue creciendo. */
+	.bar.open-end {
+		margin-right: 0;
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+		background:
+			linear-gradient(
+				to right,
+				var(--bar-bg) calc(100% - 36px),
+				color-mix(in srgb, var(--bar-bg) 25%, transparent)
+			),
+			var(--bg);
+		box-shadow:
+			inset 0 1px 0 var(--border),
+			inset 0 -1px 0 var(--border),
+			inset 1px 0 0 var(--border);
+	}
+
+	.bar.open-end::after {
+		content: '';
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		border-right: 2px dashed var(--dot);
+		pointer-events: none;
 	}
 
 	/* Tramo de retraso: después de la fecha límite, hasta el cierre. */

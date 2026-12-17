@@ -59,7 +59,9 @@ Una tarea completada se dibuja con **lo que realmente duró**, sin tocar sus fec
 - Las completadas **no se arrastran** (son lo que ya pasó); un clic abre el detalle, donde se corrige *Cerrada* y la barra se mueve sola.
 - Sin fecha de fin, la tabla y el panel muestran hasta el cierre («7–16 dic ✓») y el Kanban «✓ 7 dic → 16 dic, 10:32». Con fecha de fin se ven las planeadas, y el retraso va en *Cerrada*.
 - Los eventos y lo que no tiene fechas no cambian.
-- Reglas en `actualPlacement` (`src/lib/domain/schedule.ts`, pruebas en `tests/actual.test.ts`).
+- **En curso:** una tarea *En progreso* con solo fecha de inicio va del inicio a hoy y crece un día cada día; su final queda abierto (se desvanece y termina punteado). Arrastrarla cambia cuándo empezó (el final sigue en hoy); estirar su borde final le pone fecha de fin. Al completarla pasa a lo real (del inicio al cierre).
+- **Completadas** (botón en el encabezado del calendario): muestra u oculta las tareas completadas; el número dice cuántas hay en el mes o la semana, aunque estén ocultas. Se recuerda en este navegador.
+- Reglas en `actualPlacement` y `ongoingPlacement` (`src/lib/domain/schedule.ts`, pruebas en `tests/actual.test.ts`).
 
 ## Áreas de trabajo
 

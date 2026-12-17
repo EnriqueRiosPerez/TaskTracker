@@ -1,7 +1,15 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 import { localDateTime } from '../src/lib/domain/completion.ts';
-import { actualPlacement, shownPlacement, whenWithClose, type ActualInput } from '../src/lib/domain/schedule.ts';
+import {
+	actualPlacement,
+	ongoingPlacement,
+	shownPlacement,
+	whenWithClose,
+	type ActualInput
+} from '../src/lib/domain/schedule.ts';
+
+const TODAY = '2026-12-17';
 
 const closedAt = (date: string, time = '12:00') => localDateTime(date, time).toISOString();
 
@@ -48,7 +56,7 @@ describe('lo real de una tarea completada (calendario)', () => {
 	test('solo fecha límite, cerrada a tiempo (antes o ese día): se queda en su día', () => {
 		expect(actualPlacement(task({ dueDate: '2026-12-10', completedAt: closedAt('2026-12-08') }))).toBeNull();
 		expect(actualPlacement(task({ dueDate: '2026-12-10', completedAt: closedAt('2026-12-10') }))).toBeNull();
-		expect(shownPlacement(task({ dueDate: '2026-12-10', completedAt: closedAt('2026-12-08') }))).toEqual(allDay('2026-12-10', '2026-12-10'));
+		expect(shownPlacement(task({ dueDate: '2026-12-10', completedAt: closedAt('2026-12-08') }), TODAY)).toEqual(allDay('2026-12-10', '2026-12-10'));
 	});
 
 	test('con hora, cerrada el mismo día: de la hora de inicio a la del cierre', () => {
@@ -83,7 +91,44 @@ describe('lo real de una tarea completada (calendario)', () => {
 		expect(actualPlacement(task({ startDate: '2026-12-07', status: 'in_progress', completedAt: null }))).toBeNull();
 		expect(actualPlacement(task({ startDate: '2026-12-07', kind: 'event' }))).toBeNull();
 		expect(actualPlacement(task())).toBeNull();
-		expect(shownPlacement(task({ startDate: '2026-12-07', status: 'pending', completedAt: null }))).toEqual(allDay('2026-12-07', '2026-12-07'));
+		expect(shownPlacement(task({ startDate: '2026-12-07', status: 'pending', completedAt: null }), TODAY)).toEqual(allDay('2026-12-07', '2026-12-07'));
+	});
+});
+
+describe('en curso (calendario)', () => {
+	const open = (over: Partial<ActualInput> = {}) => task({ status: 'in_progress', completedAt: null, ...over });
+
+	test('en progreso con solo inicio (7 dic): del 7 a hoy', () => {
+		expect(ongoingPlacement(open({ startDate: '2026-12-07' }), TODAY)).toEqual(allDay('2026-12-07', TODAY));
+		expect(shownPlacement(open({ startDate: '2026-12-07' }), TODAY)).toEqual(allDay('2026-12-07', TODAY));
+	});
+
+	test('crece un día cada día', () => {
+		expect(ongoingPlacement(open({ startDate: '2026-12-07' }), '2026-12-18')?.end).toBe('2026-12-18');
+	});
+
+	test('empezó hoy: se queda en su lugar, con su hora', () => {
+		const t = open({ startDate: TODAY, startTime: '09:00', endTime: '10:00' });
+		expect(ongoingPlacement(t, TODAY)).toEqual({ start: TODAY, end: TODAY, startMin: 9 * 60, endMin: 10 * 60 });
+	});
+
+	test('con hora y ya empezada: barra de días, del inicio a hoy', () => {
+		expect(ongoingPlacement(open({ startDate: '2026-12-07', startTime: '09:00', endTime: '10:00' }), TODAY)).toEqual(
+			allDay('2026-12-07', TODAY)
+		);
+	});
+
+	test('no aplica: pendiente, con fecha de fin, sin inicio, inicio en el futuro, completada o evento', () => {
+		expect(ongoingPlacement(open({ startDate: '2026-12-07', status: 'pending' }), TODAY)).toBeNull();
+		expect(ongoingPlacement(open({ startDate: '2026-12-07', dueDate: '2026-12-10' }), TODAY)).toBeNull();
+		expect(ongoingPlacement(open({ dueDate: '2026-12-10' }), TODAY)).toBeNull();
+		expect(ongoingPlacement(open({ startDate: '2026-12-20' }), TODAY)).toBeNull();
+		expect(ongoingPlacement(task({ startDate: '2026-12-07' }), TODAY)).toBeNull();
+		expect(ongoingPlacement(open({ startDate: '2026-12-07', kind: 'event' }), TODAY)).toBeNull();
+	});
+
+	test('al completarla, manda lo real (del inicio al cierre)', () => {
+		expect(shownPlacement(task({ startDate: '2026-12-07' }), TODAY)).toEqual(allDay('2026-12-07', '2026-12-16'));
 	});
 });
 

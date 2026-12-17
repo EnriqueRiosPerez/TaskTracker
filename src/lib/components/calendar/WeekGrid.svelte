@@ -128,7 +128,7 @@
 								data-kind={task.kind}
 								role="button"
 								tabindex="0"
-								title={tooltip(task, describeEntry(task, p, locked))}
+								title={tooltip(task, describeEntry(task, p, { done: locked, ongoing: false }))}
 								onpointerdown={(e) => ctl.startMove(e, task, 'time')}
 								onclick={() => !ctl.clickBlocked && onOpen(task)}
 								onkeydown={(e) => {

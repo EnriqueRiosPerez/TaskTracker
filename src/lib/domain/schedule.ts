@@ -189,9 +189,21 @@ export function actualPlacement(task: ActualInput): Actual | null {
 	return { p: { start: anchor, end: closeDay, startMin, endMin }, lateFrom };
 }
 
-/** Dónde se dibuja: lo real si se completó; si no, lo planeado. */
-export function shownPlacement(task: ActualInput): Placement | null {
-	return actualPlacement(task)?.p ?? placementOf(task);
+/**
+ * En curso: una tarea «En progreso» con solo fecha de inicio (sin fin planeado) y ya empezada
+ * va del inicio a hoy, y crece un día cada día hasta que se complete. El fin queda abierto.
+ * Si empezó hoy, se queda en su lugar (con su hora, si tiene). `null` si no aplica.
+ */
+export function ongoingPlacement(task: ActualInput, today: string): Placement | null {
+	if (task.kind !== 'task' || task.status !== 'in_progress') return null;
+	if (!task.startDate || task.dueDate || task.startDate > today) return null;
+	if (task.startDate === today) return placementOf(task);
+	return { start: task.startDate, end: today, startMin: null, endMin: null };
+}
+
+/** Dónde se dibuja: lo real si se completó, hasta hoy si está en curso, y si no, lo planeado. */
+export function shownPlacement(task: ActualInput, today: string): Placement | null {
+	return actualPlacement(task)?.p ?? ongoingPlacement(task, today) ?? placementOf(task);
 }
 
 /**
