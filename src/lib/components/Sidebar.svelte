@@ -151,9 +151,19 @@
 			<span class="me-tag">tú</span>
 		</div>
 	{/if}
-	<p class="storage">
-		<Icon name="database" size={12} /> Guardado en este navegador (IndexedDB)
-	</p>
+	{#if store.storage === 'cloud'}
+		<div class="storage">
+			<Icon name="cloud" size={12} />
+			<span class="account" title="Guardado en Supabase · {store.account ?? ''}">Supabase · {store.account}</span>
+			<button type="button" class="ghost-btn signout" title="Cerrar sesión" onclick={() => store.signOut()}>
+				<Icon name="logout" size={12} /> Salir
+			</button>
+		</div>
+	{:else}
+		<p class="storage">
+			<Icon name="database" size={12} /> Guardado en este navegador (IndexedDB)
+		</p>
+	{/if}
 </nav>
 
 <style>
@@ -394,6 +404,23 @@
 		align-items: center;
 		gap: 6px;
 		margin: 6px 8px 0;
+		font-size: 11px;
+		color: var(--text-faint);
+	}
+
+	.account {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.signout {
+		flex: none;
+		gap: 4px;
+		margin-right: -6px;
+		padding: 2px 6px;
 		font-size: 11px;
 		color: var(--text-faint);
 	}

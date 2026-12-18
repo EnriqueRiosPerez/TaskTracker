@@ -5,6 +5,7 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import Icon from '#lib/components/Icon.svelte';
 	import Sidebar from '#lib/components/Sidebar.svelte';
+	import SignIn from '#lib/components/SignIn.svelte';
 	import TaskPanel from '#lib/components/TaskPanel.svelte';
 	import { store } from '#lib/stores/app.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
@@ -26,9 +27,23 @@
 </svelte:head>
 
 {#if store.status === 'loading'}
-	<div class="splash">Cargando…</div>
+	<div class="splash" role="status">{store.loadingMessage}</div>
+{:else if store.status === 'signed-out'}
+	<SignIn />
 {:else if store.status === 'error'}
-	<div class="splash error" role="alert">{store.error}</div>
+	<div class="splash">
+		<div class="splash-box">
+			<p class="error" role="alert">{store.error}</p>
+			<div class="splash-actions">
+				<button type="button" class="ghost-btn" onclick={() => location.reload()}>Reintentar</button>
+				{#if store.account}
+					<button type="button" class="ghost-btn" onclick={() => store.signOut()}>
+						<Icon name="logout" size={14} /> Cerrar sesión
+					</button>
+				{/if}
+			</div>
+		</div>
+	</div>
 {:else}
 	<div class="app">
 		<Sidebar />
@@ -54,6 +69,14 @@
 			<div class="toast" role="alert">
 				<span>{store.error}</span>
 				<button type="button" class="icon-btn" aria-label="Cerrar aviso" onclick={() => (store.error = null)}>
+					<Icon name="x" size={14} />
+				</button>
+			</div>
+		{:else if store.notice}
+			<div class="toast notice" role="status">
+				<Icon name="cloud" size={14} />
+				<span>{store.notice}</span>
+				<button type="button" class="icon-btn" aria-label="Cerrar aviso" onclick={() => (store.notice = null)}>
 					<Icon name="x" size={14} />
 				</button>
 			</div>
@@ -107,8 +130,31 @@
 		color: var(--text-muted);
 	}
 
-	.splash.error {
+	.splash-box {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 12px;
+		max-width: 520px;
+		text-align: center;
+	}
+
+	.splash-box .error {
+		margin: 0;
 		color: var(--danger);
+	}
+
+	.splash-actions {
+		display: flex;
+		gap: 6px;
+	}
+
+	.toast.notice {
+		color: var(--text);
+	}
+
+	.toast.notice > :global(svg) {
+		color: var(--accent);
 	}
 
 	.toast {

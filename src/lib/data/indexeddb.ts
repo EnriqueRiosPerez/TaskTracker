@@ -1,4 +1,5 @@
 import type { Area, ID, Note, NoteImage, Project, Tag, Task, User } from '#lib/domain/types.ts';
+import type { WorkspaceDump } from './migrate.ts';
 import type { DataRepository, Snapshot } from './repository.ts';
 
 const DB_NAME = 'tasktracker';
@@ -115,6 +116,12 @@ function done(tx: IDBTransaction): Promise<void> {
 	});
 }
 
+/** ¿Hay una base de TaskTracker en este navegador? Sin abrirla (abrirla la crearía vacía). */
+export async function hasLocalDatabase(): Promise<boolean> {
+	if (typeof indexedDB.databases !== 'function') return true; // no se puede saber sin abrirla
+	return (await indexedDB.databases()).some((db) => db.name === DB_NAME);
+}
+
 export class IndexedDbRepository implements DataRepository {
 	#db: Promise<IDBDatabase> | null = null;
 
@@ -122,11 +129,35 @@ export class IndexedDbRepository implements DataRepository {
 		this.#db ??= new Promise((resolve, reject) => {
 			const req = indexedDB.open(DB_NAME, DB_VERSION);
 			req.onupgradeneeded = () => upgrade(req.result, req.transaction!);
-			req.onsuccess = () => resolve(req.result);
+			req.onsuccess = () => {
+				// Si otra conexión quiere subir de versión o borrar la base, se le cede el paso.
+				req.result.onversionchange = () => req.result.close();
+				resolve(req.result);
+			};
 			req.onerror = () => reject(req.error);
 			req.onblocked = () => reject(new Error('IndexedDB bloqueada por otra pestaña'));
 		});
 		return this.#db;
+	}
+
+	async close(): Promise<void> {
+		const db = this.#db;
+		this.#db = null;
+		if (db) (await db).close();
+	}
+
+	/**
+	 * Borra la base completa de este navegador (ya se subió a Supabase). Si otra pestaña vieja la tiene
+	 * abierta, el borrado queda pendiente y se completa en cuanto esa pestaña se cierre.
+	 */
+	async destroy(): Promise<void> {
+		await this.close();
+		await new Promise<void>((resolve, reject) => {
+			const req = indexedDB.deleteDatabase(DB_NAME);
+			req.onsuccess = () => resolve();
+			req.onerror = () => reject(req.error);
+			req.onblocked = () => resolve();
+		});
 	}
 
 	async #tx<T>(
@@ -163,6 +194,25 @@ export class IndexedDbRepository implements DataRepository {
 				countImages(tx)
 			]);
 			return { users, areas, projects, tasks, tags, imageCounts };
+		});
+	}
+
+	/** Todo lo guardado, con notas e imágenes completas: para subirlo a Supabase la primera vez. */
+	dump(): Promise<WorkspaceDump> {
+		const stores: StoreName[] = ['users', 'areas', 'projects', 'tasks', 'tags', 'notes', 'images', 'settings'];
+		return this.#tx(stores, 'readonly', async (tx) => {
+			const all = <T>(store: StoreName) => request(tx.objectStore(store).getAll() as IDBRequest<T[]>);
+			const [users, areas, projects, tasks, tags, notes, images, settings] = await Promise.all([
+				all<User>('users'),
+				all<Area>('areas'),
+				all<Project>('projects'),
+				all<Task>('tasks'),
+				all<Tag>('tags'),
+				all<Note>('notes'),
+				all<NoteImage>('images'),
+				all<{ key: string; value: unknown }>('settings')
+			]);
+			return { users, areas, projects, tasks, tags, notes, images, settings };
 		});
 	}
 

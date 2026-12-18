@@ -13,9 +13,9 @@ export interface Snapshot {
 /**
  * Contrato de persistencia.
  *
- * Hoy lo implementa IndexedDB (`IndexedDbRepository`). Cuando exista la API en C#
- * basta con escribir un `ApiRepository` con estos mismos métodos (fetch a los
- * endpoints sugeridos) y cambiarlo en `stores/app.svelte.ts`. La UI no se entera.
+ * Lo implementan Supabase (`SupabaseRepository`, si hay `.env`) e IndexedDB (`IndexedDbRepository`).
+ * Cuando exista la API en C# basta con escribir un `ApiRepository` con estos mismos métodos
+ * (fetch a los endpoints sugeridos) y elegirlo en `stores/app.svelte.ts`. La UI no se entera.
  */
 export interface DataRepository {
 	/** GET /api/workspace (o un GET por colección). */

@@ -2,7 +2,7 @@
 
 Prototipo tipo Notion para llevar el control de actividades asignadas, donde **cerrar subtareas sí mueve el avance** de la tarea y del proyecto.
 
-SvelteKit 3 · Svelte 5 (runes) · IndexedDB · Bun
+SvelteKit 3 · Svelte 5 (runes) · Supabase (Postgres) o IndexedDB · Bun
 
 ## Ejecutar
 
@@ -12,10 +12,69 @@ bun run dev        # http://localhost:5173
 bun run test       # pruebas de la lógica de avance
 bun run check      # tipos (svelte-check)
 bun run build      # SPA estática en /build
+bun run deploy     # compila y publica en Cloudflare Workers (ver «Publicar»)
 ```
 
-La primera vez se crea un usuario por defecto («Usuario», sin login) y un *Proyecto demo* con el ejemplo:
+Sin `.env`, todo se guarda solo en este navegador (IndexedDB) y no hay login. Con Supabase configurado
+(ver *Base de datos en Supabase*), hay que iniciar sesión y los datos viven en la nube.
+
+La primera vez se crea un usuario por defecto («Usuario») y un *Proyecto demo* con el ejemplo:
 «Generar página de activación de usuario» → subtareas «Generar backend» (`backend`) y «Generar front» (`front`).
+Con Supabase, si en el navegador ya había datos, en vez del demo **se suben esos datos** (ver abajo).
+
+## Base de datos en Supabase
+
+Proyecto: `https://ssbnlfvaknzvgnvsnjaz.supabase.co` (plan Free, us-east-1).
+
+1. **Esquema**: `supabase/migrations/20261218154716_esquema_inicial.sql` (tablas, índices, triggers y RLS).
+   Ya aplicado en el proyecto (18 dic 2026, con el MCP de Supabase de `.mcp.json`). Los cambios futuros van como
+   migraciones nuevas en esa carpeta; también se pueden pegar en *SQL Editor* → *Run*.
+2. **`.env`** (copiar de `.env.example`): `PUBLIC_SUPABASE_URL` y `PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+   (*Project Settings → API Keys*, la **publicable** `sb_publishable_…`; nunca la secreta `sb_secret_…`).
+   Se meten al compilar: tras cambiarlas, reinicia `bun run dev`.
+3. **Cuenta**: *Authentication → Users → Add user → Create new user* con *Auto Confirm User*, o «Crear una» en la
+   pantalla de entrada (Supabase manda un correo para confirmarla). Después conviene apagar *Allow new users to sign up*
+   (*Authentication → Sign In / Providers*) para que nadie más pueda crear cuentas.
+4. **URL de la app** (*Authentication → URL Configuration*): pon en *Site URL* la dirección donde corre la app
+   (p. ej. `http://localhost:5050`) y agrégala a *Redirect URLs*. Si no, los enlaces de los correos de Supabase
+   (confirmar cuenta, cambiar contraseña) llevan a `http://localhost:3000`.
+
+**Seguridad.** Cada fila lleva `account_id` (lo pone Postgres con `auth.uid()`) y Row Level Security solo deja leer y
+cambiar lo de tu cuenta; sin sesión no se ve nada. Por eso la llave publicable puede ir en el navegador.
+
+**Primera vez: subir lo de este navegador.** Si la cuenta está vacía y en este navegador hay datos de IndexedDB, se suben
+solos (áreas, proyectos, tareas, etiquetas, notas, imágenes y quién eres tú) y se avisa cuántos. Cada navegador guarda
+aparte cada dirección, **puerto incluido** (`localhost:5050` y `localhost:5174` son bases distintas): solo se sube la de
+donde entras. Si algo falla a medias, al recargar se vuelve a intentar sin duplicar (todo se guarda por id). Lo que apuntaba
+a algo ya borrado se suelta (un proyecto con un área que ya no existe queda «sin área», como ya se veía); las notas e
+imágenes de algo borrado no se suben. Reglas en `src/lib/data/migrate.ts`.
+
+**La copia local se borra cuando ya está en Supabase.** Con Supabase, IndexedDB ya no se usa: se borra en cuanto se sube y,
+en una dirección que se subió antes, la próxima vez que se abre ahí (está subida si todas sus personas están en la cuenta;
+la app no borra personas). Si una dirección tiene datos que nunca se subieron (otras personas), **no se toca**: borrarla
+sería perderlos. Las preferencias del navegador (tema, áreas plegadas) siguen en `localStorage`.
+
+**Cómo guarda.** `SupabaseRepository` (`src/lib/data/supabase.ts`) cumple el mismo `DataRepository`, así que la UI no
+cambió. Las escrituras van en fila y en orden (un guardado viejo nunca pisa uno nuevo; una subtarea no llega antes que su
+tarea). Las lecturas pasan de 1000 filas por páginas. Los borrados en cascada (subtareas, tareas de un proyecto, notas e
+imágenes, la etiqueta en las tareas) los hace Postgres. Las horas se guardan como `time`, las fechas como `date` y los
+momentos como `timestamptz`; al leerlos vuelven al formato de la app (`src/lib/data/supabaseRows.ts`).
+
+Por ahora: último en guardar gana si se edita lo mismo en dos dispositivos a la vez (no hay tiempo real), y las imágenes
+siguen en base64 dentro de Postgres (el plan Free da 500 MB de base de datos).
+
+## Publicar (Cloudflare Workers)
+
+La app es una SPA estática (`build/`), así que se publica como archivos estáticos; Supabase sigue siendo la base de datos
+(Supabase no aloja sitios web). Configuración en `wrangler.jsonc`: sirve `build/` y manda cualquier ruta que no sea un
+archivo (`/proyecto/123`) a `index.html` (`not_found_handling: single-page-application`). Gratis y sin límite de
+peticiones a archivos estáticos.
+
+1. Una vez: `bunx wrangler login` (abre el navegador para entrar a tu cuenta de Cloudflare).
+2. `bun run deploy`: compila con el `.env` local (la URL y la llave publicable quedan dentro del bundle, como deben) y
+   publica. Queda en `https://tasktracker.<tu-subdominio>.workers.dev`.
+3. En Supabase, *Authentication → URL Configuration*: agrega esa dirección a *Redirect URLs* (y como *Site URL* si será la
+   principal). Antes de publicarla, apaga *Allow new users to sign up*.
 
 ## Regla de avance
 
@@ -142,7 +201,13 @@ src/lib/editor/                Bloques propios del editor (imagen, destacado) y 
 src/lib/utils/imageFile.ts     Archivo → base64 (canvas) y base64 → Blob para mostrar
 src/lib/utils/noteImages.ts    Caché de imágenes ya convertidas a URL para mostrarlas
 src/lib/data/repository.ts     Contrato de persistencia (DataRepository)
-src/lib/data/indexeddb.ts      Implementación actual con IndexedDB
+src/lib/data/supabase.ts       Implementación con Supabase (Postgres + RLS)
+src/lib/data/supabaseRows.ts   Tipos de la app ↔ filas SQL (snake_case, fechas y horas)
+src/lib/data/supabaseClient.ts Cliente de Supabase (o null si no hay .env)
+src/lib/data/migrate.ts        Subir lo de IndexedDB a Supabase la primera vez
+src/lib/data/indexeddb.ts      Implementación con IndexedDB (sin .env, y respaldo)
+src/env.ts                     Variables de entorno (PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_PUBLISHABLE_KEY)
+supabase/migrations/           Esquema de Postgres (tablas, triggers, RLS)
 src/lib/data/seed.ts           Usuario por defecto + proyecto demo
 src/lib/stores/app.svelte.ts   Estado reactivo; sincroniza el estado de los padres
 src/lib/components/            Tabla, panel de detalle, editor de notas (NoteEditor), etiquetas, etc.

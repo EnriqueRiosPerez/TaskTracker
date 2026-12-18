@@ -1,0 +1,10 @@
+// Despliegue en Cloudflare Workers (solo archivos estáticos): `bun run deploy`.
+// La app es una SPA: cualquier ruta que no sea un archivo (p. ej. /proyecto/123) sirve index.html.
+{
+	"name": "tasktracker",
+	"compatibility_date": "2026-12-01",
+	"assets": {
+		"directory": "./build",
+		"not_found_handling": "single-page-application"
+	}
+}

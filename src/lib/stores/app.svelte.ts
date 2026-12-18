@@ -1,8 +1,12 @@
 import { browser } from '$app/env';
 import { SvelteMap } from 'svelte/reactivity';
-import { IndexedDbRepository } from '#lib/data/indexeddb.ts';
+import type { AuthError } from '@supabase/supabase-js';
+import { hasLocalDatabase, IndexedDbRepository } from '#lib/data/indexeddb.ts';
+import { isUploaded } from '#lib/data/migrate.ts';
 import type { DataRepository } from '#lib/data/repository.ts';
 import { CURRENT_USER_KEY, seedWorkspace } from '#lib/data/seed.ts';
+import { SupabaseRepository } from '#lib/data/supabase.ts';
+import { supabase } from '#lib/data/supabaseClient.ts';
 import { addDays, todayKey } from '#lib/utils/dates.ts';
 import { prepareImage } from '#lib/utils/imageFile.ts';
 import {
@@ -80,16 +84,56 @@ function errorMessage(error: unknown) {
 	return error instanceof Error ? error.message : String(error);
 }
 
+/** Resultado de entrar o crear cuenta: `null` si ya entró; si no, qué decirle a la persona. */
+export type AuthResult = null | { error: string } | { info: string };
+
+/** Mensajes de Supabase Auth en español (los más comunes; el resto, tal cual). */
+function authMessage(error: AuthError): string {
+	switch (error.code) {
+		case 'invalid_credentials':
+			return 'Correo o contraseña incorrectos.';
+		case 'email_not_confirmed':
+			return 'Falta confirmar tu correo: abre el enlace que te mandó Supabase y vuelve a entrar.';
+		case 'user_already_exists':
+		case 'email_exists':
+			return 'Ya hay una cuenta con ese correo: entra con tu contraseña.';
+		case 'weak_password':
+			return 'La contraseña es muy débil: usa una más larga.';
+		case 'signup_disabled':
+		case 'email_provider_disabled':
+			return 'Este proyecto no acepta cuentas nuevas.';
+		case 'over_request_rate_limit':
+		case 'over_email_send_rate_limit':
+			return 'Demasiados intentos. Espera un momento y vuelve a probar.';
+		case 'validation_failed':
+		case 'email_address_invalid':
+			return 'Revisa el correo: no parece válido.';
+	}
+	if (error.name === 'AuthRetryableFetchError') return 'No hay conexión con Supabase. Revisa tu internet.';
+	return error.message;
+}
+
 /**
  * Estado de la app. Todo se carga en memoria al iniciar; cada cambio se aplica
  * primero aquí (la UI responde al instante) y luego se persiste en el repositorio.
+ *
+ * Con Supabase configurado (`.env`) los datos viven en la nube y hay que iniciar sesión;
+ * si no, todo se guarda solo en este navegador (IndexedDB), como antes.
  */
 class AppStore {
 	#repo: DataRepository = new IndexedDbRepository();
 	#initializing: Promise<void> | null = null;
 
-	status = $state<'loading' | 'ready' | 'error'>('loading');
+	/** Dónde se guarda: `cloud` = Supabase; `local` = solo este navegador. */
+	readonly storage: 'cloud' | 'local' = supabase ? 'cloud' : 'local';
+	status = $state<'loading' | 'signed-out' | 'ready' | 'error'>('loading');
 	error = $state<string | null>(null);
+	/** Aviso que no es un error (p. ej. «se subieron tus datos»). */
+	notice = $state<string | null>(null);
+	/** Lo que dice la pantalla de carga. */
+	loadingMessage = $state('Cargando…');
+	/** Correo de la cuenta de Supabase con la que se entró. */
+	account = $state<string | null>(null);
 
 	users = $state<User[]>([]);
 	areas = $state<Area[]>([]);
@@ -191,21 +235,72 @@ class AppStore {
 
 	init(): Promise<void> {
 		if (!browser) return Promise.resolve();
-		this.#initializing ??= this.#load();
+		this.#initializing ??= this.#start();
 		return this.#initializing;
 	}
 
-	async #load() {
+	async #start() {
+		if (!supabase) return this.#load(this.#repo);
+		// Sesión cerrada (aquí o en otra pestaña) o vencida sin poder renovarse: a la pantalla de entrada.
+		supabase.auth.onAuthStateChange((event) => {
+			if (event === 'SIGNED_OUT' && this.status !== 'signed-out') location.reload();
+		});
+		const { data } = await supabase.auth.getSession();
+		if (!data.session) {
+			this.status = 'signed-out';
+			return;
+		}
+		this.account = data.session.user.email ?? null;
+		await this.#load(new SupabaseRepository(supabase));
+	}
+
+	async signIn(email: string, password: string): Promise<AuthResult> {
+		if (!supabase) return null;
+		const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+		if (error) return { error: authMessage(error) };
+		this.account = data.user.email ?? email.trim();
+		this.status = 'loading';
+		await this.#load(new SupabaseRepository(supabase));
+		return null;
+	}
+
+	async signUp(email: string, password: string): Promise<AuthResult> {
+		if (!supabase) return null;
+		const { data, error } = await supabase.auth.signUp({
+			email: email.trim(),
+			password,
+			options: { emailRedirectTo: location.origin }
+		});
+		if (error) return { error: authMessage(error) };
+		// Supabase pide confirmar el correo (lo normal): no hay sesión hasta abrir el enlace.
+		if (!data.session) {
+			return { info: `Te mandamos un correo a ${email.trim()}. Abre el enlace para confirmar tu cuenta y luego entra.` };
+		}
+		this.account = data.user?.email ?? email.trim();
+		this.status = 'loading';
+		await this.#load(new SupabaseRepository(supabase));
+		return null;
+	}
+
+	/** Cierra la sesión y vuelve a la pantalla de entrada (la página se recarga sin datos en memoria). */
+	async signOut() {
+		await supabase?.auth.signOut();
+		location.reload();
+	}
+
+	async #load(repo: DataRepository) {
+		this.#repo = repo;
 		try {
-			let data = await this.#repo.loadAll();
+			let data = await repo.loadAll();
 			if (data.users.length === 0) {
-				await seedWorkspace(this.#repo);
-				data = await this.#repo.loadAll();
+				const uploaded = repo instanceof SupabaseRepository && (await this.#uploadLocal(repo));
+				if (!uploaded) await seedWorkspace(repo);
+				data = await repo.loadAll();
 			}
-			let currentUserId = await this.#repo.getSetting<ID>(CURRENT_USER_KEY);
+			let currentUserId = await repo.getSetting<ID>(CURRENT_USER_KEY);
 			if (!currentUserId || !data.users.some((u) => u.id === currentUserId)) {
 				currentUserId = data.users[0].id;
-				await this.#repo.setSetting(CURRENT_USER_KEY, currentUserId);
+				await repo.setSetting(CURRENT_USER_KEY, currentUserId);
 			}
 			this.users = data.users;
 			this.areas = data.areas ?? [];
@@ -224,10 +319,58 @@ class AppStore {
 			for (const [taskId, count] of Object.entries(data.imageCounts ?? {})) this.imageCounts.set(taskId, count);
 			this.currentUserId = currentUserId;
 			this.status = 'ready';
+			if (repo instanceof SupabaseRepository) void this.#forgetLocal(data.users);
 		} catch (error) {
 			console.error(error);
-			this.error = `No se pudo abrir la base de datos local: ${errorMessage(error)}`;
+			const where = this.storage === 'cloud' ? 'cargar tus datos de Supabase' : 'abrir la base de datos local';
+			this.error = `No se pudo ${where}: ${errorMessage(error)}`;
 			this.status = 'error';
+		}
+	}
+
+	/**
+	 * Primera vez con una cuenta de Supabase vacía: sube lo que haya en este navegador (IndexedDB)
+	 * y, ya subido, lo borra de aquí. Devuelve `false` si aquí no había nada.
+	 * Si falla a medias, la cuenta sigue «vacía» (las personas se suben al final), la copia local no
+	 * se toca y se reintenta al recargar.
+	 */
+	async #uploadLocal(repo: SupabaseRepository): Promise<boolean> {
+		if (!(await hasLocalDatabase())) return false;
+		const local = new IndexedDbRepository();
+		const dump = await local.dump();
+		if (dump.users.length === 0) {
+			await local.destroy();
+			return false;
+		}
+		this.loadingMessage = 'Subiendo a Supabase lo que tenías en este navegador…';
+		await repo.importDump(dump, (done, total) => {
+			this.loadingMessage = `Subiendo imágenes de tus notas… ${done + 1} de ${total}`;
+		});
+		await local.destroy();
+		const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+		this.notice =
+			`Listo: se subieron a Supabase ${count(dump.projects.length, 'proyecto', 'proyectos')} y ` +
+			`${count(dump.tasks.length, 'tarea', 'tareas')} de este navegador.`;
+		return true;
+	}
+
+	/**
+	 * Con Supabase la copia de este navegador (IndexedDB) ya no se usa: si ya está en la cuenta
+	 * (ver `isUploaded`), se borra. Si tiene algo que nunca se subió, no se toca: borrarlo sería perderlo.
+	 */
+	async #forgetLocal(cloudUsers: User[]) {
+		try {
+			if (!(await hasLocalDatabase())) return;
+			const local = new IndexedDbRepository();
+			const { users } = await local.loadAll();
+			if (isUploaded(users, cloudUsers)) {
+				await local.destroy();
+			} else {
+				await local.close();
+				console.warn('Este navegador tiene datos de TaskTracker que no están en Supabase: no se borran.');
+			}
+		} catch (error) {
+			console.warn('No se pudo revisar la copia local (IndexedDB):', error);
 		}
 	}
 
